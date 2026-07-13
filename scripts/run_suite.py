@@ -108,6 +108,23 @@ def main() -> None:
             command.extend(("--case", arxiv_id))
         subprocess.run(command, check=True)
 
+    subprocess.run(
+        [
+            "cargo",
+            "test",
+            "--locked",
+            "--manifest-path",
+            str(latexd / "Cargo.toml"),
+            "-p",
+            "latexd",
+            "--test",
+            "arxiv_oracle",
+            "--no-run",
+        ],
+        cwd=latexd,
+        check=True,
+    )
+
     reports: list[dict[str, object]] = []
     failures: list[str] = []
     for case in selected:
@@ -150,7 +167,6 @@ def main() -> None:
 
             limit = args.memory_limit_mib * 1024 * 1024
             resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
-            resource.setrlimit(resource.RLIMIT_FSIZE, (16 * 1024 * 1024, 16 * 1024 * 1024))
 
         print(f"running isolated oracle case {arxiv_id}", flush=True)
         log_path = case_dir / "process.log"
