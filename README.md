@@ -38,8 +38,8 @@ Use `--tier full` for all papers. Downloads default to
 `~/.cache/latexd-tests/corpus`; override this with `--corpus`. The harness
 checks SHA-256 before extracting anything and never uploads paper artifacts.
 Each paper runs in a separate process with time and memory limits. The manifest
-records narrowly allowed findings for current incompatibilities; a new finding
-fails CI, while removal of an old finding is accepted as an improvement.
+requires every pinned paper to build and pass its text, page-count, raster, and
+resource checks without an allowed finding; any new finding fails CI.
 CI also audits every Git-tracked path and rejects paper-like extensions, binary
 signatures, and files larger than 1 MiB.
 
