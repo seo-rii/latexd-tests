@@ -66,6 +66,7 @@ jobs:
             texlive-latex-base \
             texlive-latex-extra \
             texlive-latex-recommended \
+            poppler-utils \
             texlive-publishers \
             texlive-science
 

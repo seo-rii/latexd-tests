@@ -24,6 +24,23 @@ raw sample durations, mean, median, minimum, maximum, population standard
 deviation, output size, renderer versions, the exact latexd commit, and machine
 metadata.
 
+After all timed samples, the harness performs one additional fresh-project
+render per renderer. These validation renders are not timing samples. Poppler
+derives three comparison layers:
+
+- `pdfinfo` reports the absolute page-count delta;
+- `pdftotext` output is normalized with Unicode NFKC and case folding, then
+  compared as unique tokens. Coverage uses pdflatex's unique-token set as the
+  denominator;
+- `pdftoppm` rasterizes the first page at 72 DPI in grayscale. Pixels below
+  `245` are ink and the report records binary ink intersection-over-union,
+  directional coverage, and differing-pixel ratio.
+
+The current manifest requires a page-count delta no greater than `2`, text
+coverage of at least `0.90`, and first-page ink IoU of at least `0.05` for both
+papers. These are gross-regression gates, not pixel-equivalence claims. The
+thresholds live beside each pinned case so changes remain reviewable.
+
 `latexd_speedup_vs_pdflatex` is calculated as:
 
 ```text
@@ -36,11 +53,12 @@ comparison.
 
 ## Interpretation
 
-The benchmark fails when a renderer does not finish or does not produce a PDF.
-It deliberately has no speed threshold because shared GitHub runners are
-noisy. The JSON and Markdown reports are regression evidence, not a claim that
-the two PDFs have equivalent visual or semantic fidelity. Compatibility and
-render-diff tests remain separate gates.
+The benchmark fails when a renderer does not finish, does not produce a PDF,
+or violates a comparison threshold. It deliberately has no speed threshold
+because shared GitHub runners are noisy. The JSON and Markdown reports are
+regression evidence, not a claim that the two PDFs have equivalent visual or
+semantic fidelity. More exact compatibility and oracle tests remain separate
+gates.
 
 Run it locally with:
 
@@ -53,3 +71,4 @@ python3 scripts/run_renderer_benchmark.py \
 
 GitHub Actions writes the Markdown report to the job summary and uploads only
 `summary.json` and `summary.md` as the `renderer-benchmark-summary` artifact.
+No generated PDF, extracted text, PGM, or diff image is retained.

@@ -105,6 +105,21 @@ def validate_manifest(payload: object) -> None:
             if not isinstance(digest, str) or not SHA256.fullmatch(digest):
                 raise ManifestError(f"{label}: {field} must be lowercase SHA-256")
         if purpose == "renderer_benchmark":
+            max_page_count_delta = case.get("max_page_count_delta")
+            if (
+                not isinstance(max_page_count_delta, int)
+                or isinstance(max_page_count_delta, bool)
+                or max_page_count_delta < 0
+            ):
+                raise ManifestError(f"{label}: max_page_count_delta must be non-negative")
+            for field in ("min_text_token_coverage", "min_first_page_ink_iou"):
+                value = case.get(field)
+                if (
+                    not isinstance(value, (int, float))
+                    or isinstance(value, bool)
+                    or not 0 <= value <= 1
+                ):
+                    raise ManifestError(f"{label}: {field} must be between 0 and 1")
             continue
 
         _validate_arxiv_url(case.get("pdf_url"), pinned, "pdf", label)

@@ -1,0 +1,217 @@
+from __future__ import annotations
+
+import re
+import subprocess
+import tempfile
+import unicodedata
+from dataclasses import dataclass
+from pathlib import Path
+
+
+TOKEN = re.compile(r"[^\W_]+(?:['’-][^\W_]+)*", re.UNICODE)
+REQUIRED_PDF_TOOLS = ("pdfinfo", "pdftotext", "pdftoppm")
+
+
+@dataclass(frozen=True)
+class GrayscaleRaster:
+    width: int
+    height: int
+    pixels: bytes
+
+
+def run_pdf_tool(command: list[str]) -> bytes:
+    process = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    if process.returncode != 0:
+        detail = process.stderr[-2048:].decode("utf-8", errors="replace")
+        raise RuntimeError(f"{command[0]} exited with status {process.returncode}: {detail}")
+    return process.stdout
+
+
+def pdf_page_count(pdf: Path) -> int:
+    output = run_pdf_tool(["pdfinfo", str(pdf)]).decode("utf-8", errors="replace")
+    match = re.search(r"^Pages:\s+([0-9]+)\s*$", output, re.MULTILINE)
+    if match is None:
+        raise RuntimeError("pdfinfo output does not contain a page count")
+    return int(match.group(1))
+
+
+def normalized_pdf_tokens(pdf: Path) -> list[str]:
+    output = run_pdf_tool(["pdftotext", "-enc", "UTF-8", str(pdf), "-"])
+    text = output.decode("utf-8", errors="replace")
+    return TOKEN.findall(unicodedata.normalize("NFKC", text).casefold())
+
+
+def rasterize_first_page(pdf: Path, output_prefix: Path, dpi: int) -> GrayscaleRaster:
+    run_pdf_tool(
+        [
+            "pdftoppm",
+            "-f",
+            "1",
+            "-l",
+            "1",
+            "-singlefile",
+            "-r",
+            str(dpi),
+            "-gray",
+            str(pdf),
+            str(output_prefix),
+        ]
+    )
+    return read_pgm(output_prefix.with_suffix(".pgm"))
+
+
+def read_pgm(path: Path) -> GrayscaleRaster:
+    data = path.read_bytes()
+    if not data.startswith(b"P5"):
+        raise ValueError("raster output is not a binary PGM")
+    position = 2
+    values: list[int] = []
+    while len(values) < 3:
+        while position < len(data) and data[position] in b" \t\r\n":
+            position += 1
+        if position < len(data) and data[position] == ord("#"):
+            newline = data.find(b"\n", position)
+            if newline < 0:
+                raise ValueError("unterminated PGM comment")
+            position = newline + 1
+            continue
+        end = position
+        while end < len(data) and data[end] not in b" \t\r\n":
+            end += 1
+        if end == position:
+            raise ValueError("truncated PGM header")
+        values.append(int(data[position:end]))
+        position = end
+    width, height, maximum = values
+    if maximum != 255:
+        raise ValueError(f"unsupported PGM maximum value: {maximum}")
+    if position >= len(data) or data[position] not in b" \t\r\n":
+        raise ValueError("PGM header is missing the pixel separator")
+    if data[position : position + 2] == b"\r\n":
+        position += 2
+    else:
+        position += 1
+    expected = width * height
+    pixels = data[position : position + expected]
+    if width <= 0 or height <= 0 or len(pixels) != expected:
+        raise ValueError("PGM pixel payload has the wrong size")
+    return GrayscaleRaster(width=width, height=height, pixels=pixels)
+
+
+def text_overlap_metrics(latexd_tokens: list[str], pdflatex_tokens: list[str]) -> dict[str, object]:
+    latexd_unique = set(latexd_tokens)
+    pdflatex_unique = set(pdflatex_tokens)
+    common = latexd_unique & pdflatex_unique
+    union = latexd_unique | pdflatex_unique
+    return {
+        "latexd_token_count": len(latexd_tokens),
+        "pdflatex_token_count": len(pdflatex_tokens),
+        "latexd_unique_token_count": len(latexd_unique),
+        "pdflatex_unique_token_count": len(pdflatex_unique),
+        "common_unique_token_count": len(common),
+        "pdflatex_unique_token_coverage": round(
+            len(common) / max(len(pdflatex_unique), 1), 6
+        ),
+        "latexd_unique_token_coverage": round(len(common) / max(len(latexd_unique), 1), 6),
+        "unique_token_jaccard": round(len(common) / max(len(union), 1), 6),
+    }
+
+
+def raster_overlap_metrics(
+    latexd: GrayscaleRaster, pdflatex: GrayscaleRaster, ink_threshold: int
+) -> dict[str, object]:
+    if not 0 <= ink_threshold <= 255:
+        raise ValueError("ink threshold must be between 0 and 255")
+    width = max(latexd.width, pdflatex.width)
+    height = max(latexd.height, pdflatex.height)
+    latexd_ink = 0
+    pdflatex_ink = 0
+    intersection = 0
+    union = 0
+    differing = 0
+    for y in range(height):
+        for x in range(width):
+            latexd_pixel = (
+                latexd.pixels[y * latexd.width + x]
+                if x < latexd.width and y < latexd.height
+                else 255
+            )
+            pdflatex_pixel = (
+                pdflatex.pixels[y * pdflatex.width + x]
+                if x < pdflatex.width and y < pdflatex.height
+                else 255
+            )
+            latexd_has_ink = latexd_pixel < ink_threshold
+            pdflatex_has_ink = pdflatex_pixel < ink_threshold
+            latexd_ink += int(latexd_has_ink)
+            pdflatex_ink += int(pdflatex_has_ink)
+            intersection += int(latexd_has_ink and pdflatex_has_ink)
+            union += int(latexd_has_ink or pdflatex_has_ink)
+            differing += int(latexd_has_ink != pdflatex_has_ink)
+    return {
+        "ink_threshold": ink_threshold,
+        "latexd_width_px": latexd.width,
+        "latexd_height_px": latexd.height,
+        "pdflatex_width_px": pdflatex.width,
+        "pdflatex_height_px": pdflatex.height,
+        "latexd_ink_pixel_count": latexd_ink,
+        "pdflatex_ink_pixel_count": pdflatex_ink,
+        "intersection_ink_pixel_count": intersection,
+        "union_ink_pixel_count": union,
+        "ink_iou": round(intersection / max(union, 1), 6),
+        "pdflatex_ink_coverage": round(intersection / max(pdflatex_ink, 1), 6),
+        "latexd_ink_coverage": round(intersection / max(latexd_ink, 1), 6),
+        "binary_differing_pixel_count": differing,
+        "binary_differing_pixel_ratio": round(differing / max(width * height, 1), 6),
+    }
+
+
+def compare_pdfs(
+    latexd_pdf: Path,
+    pdflatex_pdf: Path,
+    *,
+    raster_dpi: int = 72,
+    ink_threshold: int = 245,
+) -> dict[str, object]:
+    with tempfile.TemporaryDirectory(prefix="latexd-pdf-diff-") as temporary:
+        raster_dir = Path(temporary)
+        latexd_raster = rasterize_first_page(latexd_pdf, raster_dir / "latexd", raster_dpi)
+        pdflatex_raster = rasterize_first_page(
+            pdflatex_pdf, raster_dir / "pdflatex", raster_dpi
+        )
+    raster = {
+        "dpi": raster_dpi,
+        **raster_overlap_metrics(latexd_raster, pdflatex_raster, ink_threshold),
+    }
+    latexd_pages = pdf_page_count(latexd_pdf)
+    pdflatex_pages = pdf_page_count(pdflatex_pdf)
+    return {
+        "page_count": {
+            "latexd": latexd_pages,
+            "pdflatex": pdflatex_pages,
+            "absolute_delta": abs(latexd_pages - pdflatex_pages),
+        },
+        "text": text_overlap_metrics(
+            normalized_pdf_tokens(latexd_pdf), normalized_pdf_tokens(pdflatex_pdf)
+        ),
+        "first_page_raster": raster,
+    }
+
+
+def evaluate_pdf_comparison(
+    comparison: dict[str, object], thresholds: dict[str, object]
+) -> list[str]:
+    page_count = comparison["page_count"]
+    text = comparison["text"]
+    raster = comparison["first_page_raster"]
+    assert isinstance(page_count, dict) and isinstance(text, dict) and isinstance(raster, dict)
+    findings: list[str] = []
+    if int(page_count["absolute_delta"]) > int(thresholds["max_page_count_delta"]):
+        findings.append("page_count_delta_exceeded")
+    if float(text["pdflatex_unique_token_coverage"]) < float(
+        thresholds["min_text_token_coverage"]
+    ):
+        findings.append("text_token_coverage_below_threshold")
+    if float(raster["ink_iou"]) < float(thresholds["min_first_page_ink_iou"]):
+        findings.append("first_page_ink_iou_below_threshold")
+    return findings

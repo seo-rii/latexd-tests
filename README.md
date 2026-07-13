@@ -59,8 +59,11 @@ python3 scripts/run_renderer_benchmark.py \
 
 The runner reports every sample plus mean, median, range, standard deviation,
 and `pdflatex mean / latexd mean` speedup. Compilation, downloads, and source
-copying are excluded. A renderer failure fails CI, but there is no speed
-threshold because hosted runners are noisy. See
+copying are excluded. After timing, an additional render compares page count,
+normalized extracted-text coverage, and first-page raster ink overlap. Those
+correctness metrics are gated but excluded from timing. A renderer or diff
+failure fails CI, but there is no speed threshold because hosted runners are
+noisy. See
 [`docs/renderer-benchmark.md`](./docs/renderer-benchmark.md) for the exact
 measurement contract and fidelity caveat.
 

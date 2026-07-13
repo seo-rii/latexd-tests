@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from manifest import read_manifest, select_cases
+from pdf_diff import REQUIRED_PDF_TOOLS, compare_pdfs, evaluate_pdf_comparison
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,25 +52,36 @@ def render_markdown(report: dict[str, object]) -> str:
             "copying were excluded from timing."
         ),
         "",
-        "| Paper | latexd mean | pdflatex mean | latexd speedup | Samples |",
-        "| --- | ---: | ---: | ---: | ---: |",
+        (
+            "| Paper | Status | latexd mean | pdflatex mean | latexd speedup | "
+            "Page delta | Text coverage | Ink IoU | Samples |"
+        ),
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     cases = report["cases"]
     assert isinstance(cases, list)
     for case in cases:
         assert isinstance(case, dict)
         title = str(case["title"]).replace("|", "\\|")
-        if case["status"] != "passed":
-            lines.append(f"| {title} | failed | failed | n/a | 0 |")
+        if "renderers" not in case or "pdf_comparison" not in case:
+            lines.append(f"| {title} | failed | n/a | n/a | n/a | n/a | n/a | n/a | 0 |")
             continue
         renderers = case["renderers"]
-        assert isinstance(renderers, dict)
+        comparison = case["pdf_comparison"]
+        assert isinstance(renderers, dict) and isinstance(comparison, dict)
         latexd = renderers["latexd"]
         pdflatex = renderers["pdflatex"]
         assert isinstance(latexd, dict) and isinstance(pdflatex, dict)
+        page_count = comparison["page_count"]
+        text = comparison["text"]
+        raster = comparison["first_page_raster"]
+        assert isinstance(page_count, dict) and isinstance(text, dict) and isinstance(raster, dict)
         lines.append(
-            f"| {title} | {latexd['mean_ms']:.3f} ms | {pdflatex['mean_ms']:.3f} ms | "
-            f"{case['latexd_speedup_vs_pdflatex']:.3f}x | {len(latexd['samples_ms'])} |"
+            f"| {title} | {case['status']} | {latexd['mean_ms']:.3f} ms | "
+            f"{pdflatex['mean_ms']:.3f} ms | {case['latexd_speedup_vs_pdflatex']:.3f}x | "
+            f"{page_count['absolute_delta']} | "
+            f"{text['pdflatex_unique_token_coverage']:.3f} | {raster['ink_iou']:.3f} | "
+            f"{len(latexd['samples_ms'])} |"
         )
     suite = report["suite"]
     assert isinstance(suite, dict)
@@ -86,6 +98,9 @@ def render_markdown(report: dict[str, object]) -> str:
         )
     lines.extend(
         [
+            "",
+            "PDF comparison uses an additional untimed render after all measured samples. "
+            "Only numeric page, text, and raster metrics are retained.",
             "",
             "This is a runtime regression signal, not a claim of equivalent rendering fidelity. "
             "Hosted-runner results are noisy; compare trends across runs rather than one value.",
@@ -110,6 +125,7 @@ def run_cold_renderer(
     toplevel: str,
     case_id: str,
     timeout_seconds: int,
+    copy_pdf_to: Path | None = None,
 ) -> tuple[float, int]:
     if renderer not in RENDERERS:
         raise ValueError(f"unknown renderer: {renderer}")
@@ -171,6 +187,9 @@ def run_cold_renderer(
             raise RuntimeError(f"{renderer} did not produce a PDF for {case_id}")
         if not pdf_path.read_bytes()[:5].startswith(b"%PDF-"):
             raise RuntimeError(f"{renderer} produced an invalid PDF for {case_id}")
+        if copy_pdf_to is not None:
+            copy_pdf_to.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(pdf_path, copy_pdf_to)
         return elapsed_ms, pdf_path.stat().st_size
 
 
@@ -221,6 +240,9 @@ def main() -> None:
     latexd_checkout = args.latexd.resolve()
     if not (latexd_checkout / "Cargo.toml").is_file():
         raise SystemExit(f"latexd checkout not found: {latexd_checkout}")
+    for program in REQUIRED_PDF_TOOLS:
+        if shutil.which(program) is None:
+            raise SystemExit(f"required PDF comparison program is missing: {program}")
 
     payload = read_manifest(args.manifest)
     if payload.get("purpose") != "renderer_benchmark":
@@ -349,6 +371,47 @@ def main() -> None:
             pdflatex_mean = float(renderer_reports["pdflatex"]["mean_ms"])
             case_report["renderers"] = renderer_reports
             case_report["latexd_speedup_vs_pdflatex"] = round(pdflatex_mean / latexd_mean, 6)
+            with tempfile.TemporaryDirectory(
+                prefix=f"latexd-benchmark-comparison-{case_id}-"
+            ) as comparison_temporary:
+                comparison_root = Path(comparison_temporary)
+                comparison_pdfs: dict[str, Path] = {}
+                for renderer in RENDERERS:
+                    destination = comparison_root / f"{renderer}.pdf"
+                    print(f"capturing untimed {renderer} PDF for {case_id}", flush=True)
+                    run_cold_renderer(
+                        renderer,
+                        binaries[renderer],
+                        source_root,
+                        toplevel,
+                        case_id,
+                        args.timeout,
+                        destination,
+                    )
+                    comparison_pdfs[renderer] = destination
+                comparison = compare_pdfs(
+                    comparison_pdfs["latexd"], comparison_pdfs["pdflatex"]
+                )
+            thresholds = {
+                "max_page_count_delta": case["max_page_count_delta"],
+                "min_text_token_coverage": case["min_text_token_coverage"],
+                "min_first_page_ink_iou": case["min_first_page_ink_iou"],
+            }
+            findings = evaluate_pdf_comparison(comparison, thresholds)
+            comparison["thresholds"] = thresholds
+            comparison["findings"] = findings
+            comparison["passed"] = not findings
+            case_report["pdf_comparison"] = comparison
+            print(
+                f"{case_id} PDF comparison: pages={comparison['page_count']['absolute_delta']} "
+                f"text={comparison['text']['pdflatex_unique_token_coverage']:.3f} "
+                f"ink_iou={comparison['first_page_raster']['ink_iou']:.3f}",
+                flush=True,
+            )
+            if findings:
+                case_report["status"] = "failed"
+                case_report["failure"] = "pdf_comparison_failed"
+                failures.append(f"{case_id}: {', '.join(findings)}")
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             case_report["status"] = "failed"
             case_report["failure"] = type(error).__name__
@@ -380,8 +443,15 @@ def main() -> None:
             "warmups": args.warmups,
             "project_state": "fresh_copy_per_sample",
             "latex_passes_per_sample": 1,
-            "timing_excludes": ["latexd_release_build", "source_download", "source_copy"],
+            "timing_excludes": [
+                "latexd_release_build",
+                "source_download",
+                "source_copy",
+                "pdf_comparison",
+            ],
             "speed_gate": False,
+            "correctness_gate": True,
+            "pdf_comparison": "additional_untimed_fresh_render",
         },
         "suite": {
             "passed_cases": len(passed_cases),

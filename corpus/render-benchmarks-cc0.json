@@ -16,7 +16,10 @@
       "redistribution": "remote_only",
       "ci_tier": "smoke",
       "source_url": "https://arxiv.org/e-print/2404.05196v2",
-      "source_sha256": "9a436c13309684a2e189cfa4bacfb0cae357e962991dc635706e9b04d1b37bb4"
+      "source_sha256": "9a436c13309684a2e189cfa4bacfb0cae357e962991dc635706e9b04d1b37bb4",
+      "max_page_count_delta": 2,
+      "min_text_token_coverage": 0.9,
+      "min_first_page_ink_iou": 0.05
     },
     {
       "arxiv_id": "2508.10038",
@@ -28,7 +31,10 @@
       "redistribution": "remote_only",
       "ci_tier": "smoke",
       "source_url": "https://arxiv.org/e-print/2508.10038v1",
-      "source_sha256": "988cb63b2f4ac9779696749ebddbc7a0b18ed68caf6792351f3ebcadec8135bd"
+      "source_sha256": "988cb63b2f4ac9779696749ebddbc7a0b18ed68caf6792351f3ebcadec8135bd",
+      "max_page_count_delta": 2,
+      "min_text_token_coverage": 0.9,
+      "min_first_page_ink_iou": 0.05
     }
   ]
 }

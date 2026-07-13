@@ -15,6 +15,13 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from audit_repository import audit_repository  # noqa: E402
 from fetch_corpus import safe_extract, sha256  # noqa: E402
 from manifest import ManifestError, read_manifest, select_cases, validate_manifest  # noqa: E402
+from pdf_diff import (  # noqa: E402
+    GrayscaleRaster,
+    evaluate_pdf_comparison,
+    raster_overlap_metrics,
+    read_pgm,
+    text_overlap_metrics,
+)
 from run_renderer_benchmark import (  # noqa: E402
     run_cold_renderer,
     sample_statistics,
@@ -56,6 +63,14 @@ class ManifestTests(unittest.TestCase):
         payload["cases"][0]["license"] = "https://arxiv.org/licenses/nonexclusive-distrib/1.0/"
         payload["cases"][0]["rights"] = "arxiv_nonexclusive_distribution"
         with self.assertRaisesRegex(ManifestError, "must be CC0"):
+            validate_manifest(payload)
+
+    def test_renderer_benchmark_manifest_rejects_invalid_diff_threshold(self) -> None:
+        payload = json.loads(
+            (ROOT / "corpus" / "render-benchmarks-cc0.json").read_text(encoding="utf-8")
+        )
+        payload["cases"][0]["min_first_page_ink_iou"] = 1.1
+        with self.assertRaisesRegex(ManifestError, "must be between 0 and 1"):
             validate_manifest(payload)
 
 
@@ -198,11 +213,13 @@ output.mkdir(parents=True, exist_ok=True)
             latexd.chmod(0o755)
             pdflatex.chmod(0o755)
             for renderer, binary in (("latexd", latexd), ("pdflatex", pdflatex)):
+                copy = root / f"{renderer}-captured.pdf"
                 elapsed_ms, pdf_bytes = run_cold_renderer(
-                    renderer, binary, source, "main.tex", "test-case", 10
+                    renderer, binary, source, "main.tex", "test-case", 10, copy
                 )
                 self.assertGreater(elapsed_ms, 0)
                 self.assertEqual(pdf_bytes, 9)
+                self.assertEqual(copy.read_bytes(), b"%PDF-1.4\n")
 
     def test_benchmark_artifact_contains_metrics_but_not_local_paths_or_text(self) -> None:
         report = {
@@ -218,6 +235,11 @@ output.mkdir(parents=True, exist_ok=True)
                         "latexd": {"mean_ms": 10.0, "samples_ms": [9.0, 10.0, 11.0]},
                         "pdflatex": {"mean_ms": 20.0, "samples_ms": [19.0, 20.0, 21.0]},
                     },
+                    "pdf_comparison": {
+                        "page_count": {"absolute_delta": 0},
+                        "text": {"pdflatex_unique_token_coverage": 0.95},
+                        "first_page_raster": {"ink_iou": 0.1},
+                    },
                 }
             ],
         }
@@ -229,6 +251,51 @@ output.mkdir(parents=True, exist_ok=True)
             self.assertNotIn("/home/", artifact)
             self.assertNotIn("\\documentclass", artifact)
             self.assertIn("2.000x", markdown)
+
+
+class PdfDiffTests(unittest.TestCase):
+    def test_read_pgm_preserves_whitespace_valued_first_pixel(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "page.pgm"
+            path.write_bytes(b"P5\n# generated\n2 1\n255\n" + bytes([32, 255]))
+            raster = read_pgm(path)
+            self.assertEqual((raster.width, raster.height), (2, 1))
+            self.assertEqual(raster.pixels, bytes([32, 255]))
+
+    def test_text_overlap_metrics_uses_pdflatex_as_coverage_baseline(self) -> None:
+        metrics = text_overlap_metrics(["a", "b", "b"], ["a", "b", "c"])
+        self.assertEqual(metrics["common_unique_token_count"], 2)
+        self.assertEqual(metrics["pdflatex_unique_token_coverage"], 0.666667)
+        self.assertEqual(metrics["unique_token_jaccard"], 0.666667)
+
+    def test_raster_overlap_metrics_reports_binary_ink_iou(self) -> None:
+        latexd = GrayscaleRaster(2, 2, bytes([0, 255, 0, 255]))
+        pdflatex = GrayscaleRaster(2, 2, bytes([0, 0, 255, 255]))
+        metrics = raster_overlap_metrics(latexd, pdflatex, 245)
+        self.assertEqual(metrics["intersection_ink_pixel_count"], 1)
+        self.assertEqual(metrics["union_ink_pixel_count"], 3)
+        self.assertEqual(metrics["ink_iou"], 0.333333)
+        self.assertEqual(metrics["binary_differing_pixel_ratio"], 0.5)
+
+    def test_pdf_comparison_gate_reports_each_failed_threshold(self) -> None:
+        comparison = {
+            "page_count": {"absolute_delta": 3},
+            "text": {"pdflatex_unique_token_coverage": 0.8},
+            "first_page_raster": {"ink_iou": 0.04},
+        }
+        thresholds = {
+            "max_page_count_delta": 2,
+            "min_text_token_coverage": 0.9,
+            "min_first_page_ink_iou": 0.05,
+        }
+        self.assertEqual(
+            evaluate_pdf_comparison(comparison, thresholds),
+            [
+                "page_count_delta_exceeded",
+                "text_token_coverage_below_threshold",
+                "first_page_ink_iou_below_threshold",
+            ],
+        )
 
 
 if __name__ == "__main__":
