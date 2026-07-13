@@ -1,0 +1,16 @@
+.cache/
+artifacts/
+__pycache__/
+*.pyc
+
+# Paper sources, PDFs, extracted text, and raster derivatives are never versioned.
+*.pdf
+*.src
+*.tar
+*.tar.gz
+*.tgz
+*.png
+*.ppm
+*.txt
+!LICENSE
+!PAPER_LICENSES.md

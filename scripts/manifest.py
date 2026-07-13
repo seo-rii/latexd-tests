@@ -1,0 +1,145 @@
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path, PurePosixPath
+from urllib.parse import urlparse
+
+
+ARXIV_LICENSE = "https://arxiv.org/licenses/nonexclusive-distrib/1.0/"
+ARXIV_ID = re.compile(r"^[0-9]{4}\.[0-9]{4,5}$")
+VERSION = re.compile(r"^v[1-9][0-9]*$")
+SHA256 = re.compile(r"^[0-9a-f]{64}$")
+TIERS = {"smoke", "full"}
+FINDINGS = {
+    "build_failed",
+    "internal_token_count_below_budget",
+    "raw_overlap_below_budget",
+    "normalized_overlap_below_budget",
+    "normalization_sensitive_overlap",
+    "page_count_out_of_tolerance",
+    "first_page_raster_gross_failure",
+    "timed_out",
+    "resource_exhausted",
+    "process_failed",
+    "build_failure_fingerprint_changed",
+}
+
+
+class ManifestError(ValueError):
+    pass
+
+
+def read_manifest(path: Path) -> dict[str, object]:
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    validate_manifest(payload)
+    return payload
+
+
+def validate_manifest(payload: object) -> None:
+    if not isinstance(payload, dict):
+        raise ManifestError("manifest root must be an object")
+    if payload.get("schema_version") != 1:
+        raise ManifestError("schema_version must be 1")
+    if payload.get("suite_license") != "MIT":
+        raise ManifestError("suite_license must be MIT")
+    if payload.get("artifact_policy") != "remote_only":
+        raise ManifestError("artifact_policy must be remote_only")
+    cases = payload.get("cases")
+    if not isinstance(cases, list) or not cases:
+        raise ManifestError("cases must be a non-empty array")
+
+    seen: set[tuple[str, str]] = set()
+    for index, case in enumerate(cases):
+        if not isinstance(case, dict):
+            raise ManifestError(f"case {index} must be an object")
+        label = f"case {index}"
+        arxiv_id = case.get("arxiv_id")
+        version = case.get("version")
+        if not isinstance(arxiv_id, str) or not ARXIV_ID.fullmatch(arxiv_id):
+            raise ManifestError(f"{label}: invalid arxiv_id")
+        if not isinstance(version, str) or not VERSION.fullmatch(version):
+            raise ManifestError(f"{label}: invalid version")
+        key = (arxiv_id, version)
+        if key in seen:
+            raise ManifestError(f"{label}: duplicate {arxiv_id}{version}")
+        seen.add(key)
+        label = f"{arxiv_id}{version}"
+
+        for field in ("title", "toplevel"):
+            if not isinstance(case.get(field), str) or not case[field].strip():
+                raise ManifestError(f"{label}: {field} must be non-empty")
+        toplevel = PurePosixPath(case["toplevel"])
+        if toplevel.is_absolute() or ".." in toplevel.parts:
+            raise ManifestError(f"{label}: toplevel must be a safe relative path")
+        if case.get("license") != ARXIV_LICENSE:
+            raise ManifestError(f"{label}: unexpected license URL")
+        if case.get("rights") != "arxiv_nonexclusive_distribution":
+            raise ManifestError(f"{label}: unexpected rights classification")
+        if case.get("redistribution") != "remote_only":
+            raise ManifestError(f"{label}: paper artifacts must be remote_only")
+        if case.get("ci_tier") not in TIERS:
+            raise ManifestError(f"{label}: ci_tier must be smoke or full")
+
+        pinned = f"{arxiv_id}{version}"
+        _validate_arxiv_url(case.get("source_url"), pinned, "e-print", label)
+        _validate_arxiv_url(case.get("pdf_url"), pinned, "pdf", label)
+        for field in ("source_sha256", "pdf_sha256"):
+            digest = case.get(field)
+            if not isinstance(digest, str) or not SHA256.fullmatch(digest):
+                raise ManifestError(f"{label}: {field} must be lowercase SHA-256")
+        for field in ("min_oracle_tokens", "min_internal_tokens", "max_page_count_delta"):
+            value = case.get(field)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                raise ManifestError(f"{label}: {field} must be a non-negative integer")
+        for field in ("min_common_token_ratio", "min_first_page_ink_ratio"):
+            value = case.get(field)
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or not 0 <= value <= 1:
+                raise ManifestError(f"{label}: {field} must be between 0 and 1")
+        allowed_findings = case.get("allowed_findings", [])
+        if not isinstance(allowed_findings, list) or any(
+            not isinstance(finding, str) or finding not in FINDINGS for finding in allowed_findings
+        ):
+            raise ManifestError(f"{label}: allowed_findings contains an unknown finding")
+        fingerprints = case.get("allowed_build_failure_diagnostics", [])
+        if not isinstance(fingerprints, list) or any(
+            not isinstance(fingerprint, str) or not fingerprint for fingerprint in fingerprints
+        ):
+            raise ManifestError(
+                f"{label}: allowed_build_failure_diagnostics must contain non-empty strings"
+            )
+        if "build_failed" in allowed_findings and not fingerprints:
+            raise ManifestError(f"{label}: allowed build failures require a diagnostic fingerprint")
+
+
+def select_cases(payload: dict[str, object], tier: str, selected_ids: set[str]) -> list[dict[str, object]]:
+    if tier not in TIERS:
+        raise ManifestError(f"unknown tier: {tier}")
+    cases = payload["cases"]
+    assert isinstance(cases, list)
+    selected = [
+        case
+        for case in cases
+        if isinstance(case, dict)
+        and (tier == "full" or case["ci_tier"] == "smoke")
+        and (not selected_ids or case["arxiv_id"] in selected_ids)
+    ]
+    if not selected:
+        raise ManifestError("selection contains no cases")
+    missing = selected_ids - {str(case["arxiv_id"]) for case in selected}
+    if missing:
+        raise ManifestError(f"unknown or tier-excluded cases: {', '.join(sorted(missing))}")
+    return selected
+
+
+def _validate_arxiv_url(value: object, pinned: str, endpoint: str, label: str) -> None:
+    if not isinstance(value, str):
+        raise ManifestError(f"{label}: {endpoint} URL must be a string")
+    parsed = urlparse(value)
+    if parsed.scheme != "https" or parsed.hostname not in {"arxiv.org", "export.arxiv.org"}:
+        raise ManifestError(f"{label}: {endpoint} URL must use the official arXiv HTTPS host")
+    expected = f"/{endpoint}/{pinned}"
+    if parsed.path.rstrip("/") != expected:
+        raise ManifestError(f"{label}: {endpoint} URL must pin {pinned}")
+    if parsed.params or parsed.query or parsed.fragment:
+        raise ManifestError(f"{label}: {endpoint} URL must not contain parameters")
