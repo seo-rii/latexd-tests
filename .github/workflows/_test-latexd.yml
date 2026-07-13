@@ -1,0 +1,85 @@
+name: Reusable latexd licensed corpus
+
+on:
+  workflow_call:
+    inputs:
+      latexd_ref:
+        description: Exact latexd branch, tag, or commit to test
+        required: true
+        type: string
+      suite_ref:
+        description: Exact latexd-tests branch, tag, or commit containing the harness
+        required: false
+        default: main
+        type: string
+      tier:
+        description: Corpus tier to run
+        required: false
+        default: smoke
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  licensed-corpus:
+    name: Licensed corpus (${{ inputs.tier }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out test suite
+        uses: actions/checkout@v4
+        with:
+          repository: seo-rii/latexd-tests
+          ref: ${{ inputs.suite_ref }}
+          path: suite
+          persist-credentials: false
+
+      - name: Check out latexd
+        uses: actions/checkout@v4
+        with:
+          repository: seo-rii/latexd
+          ref: ${{ inputs.latexd_ref }}
+          path: latexd
+          persist-credentials: false
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: latexd
+
+      - name: Install Poppler oracles
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y poppler-utils
+
+      - name: Validate harness
+        run: |
+          python3 -m unittest discover -s suite/tests -v
+          python3 suite/scripts/validate_manifest.py
+
+      - name: Run strict licensed corpus
+        run: >-
+          python3 suite/scripts/run_suite.py
+          --latexd latexd
+          --tier "${{ inputs.tier }}"
+          --corpus "${{ runner.temp }}/latexd-tests-corpus"
+          --report-dir "${{ runner.temp }}/latexd-tests-report"
+
+      - name: Upload metrics-only summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: licensed-corpus-${{ inputs.tier }}-summary
+          path: ${{ runner.temp }}/latexd-tests-report/summary.json
+          if-no-files-found: ignore
+          retention-days: 14

@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      latexd_ref:
+        description: latexd branch, tag, or commit to test
+        required: false
+        default: main
+        type: string
+      tier:
+        description: Corpus tier
+        required: false
+        default: smoke
+        type: choice
+        options:
+          - smoke
+          - full
+  repository_dispatch:
+    types:
+      - latexd-push
+
+permissions:
+  contents: read
+
+jobs:
+  harness:
+    name: Harness tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run harness tests
+        run: |
+          python3 -m unittest discover -s tests -v
+          python3 scripts/validate_manifest.py
+
+  licensed-corpus:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/_test-latexd.yml
+    with:
+      suite_ref: ${{ github.sha }}
+      latexd_ref: ${{ github.event.client_payload.sha || inputs.latexd_ref || 'main' }}
+      tier: ${{ (github.event_name == 'schedule' && 'full') || inputs.tier || 'smoke' }}
