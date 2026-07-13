@@ -132,6 +132,7 @@ def main() -> None:
     parser.add_argument("--tier", choices=("smoke", "full"), default="smoke")
     parser.add_argument("--case", action="append", default=[])
     parser.add_argument("--force", action="store_true")
+    parser.add_argument("--source-only", action="store_true")
     parser.add_argument("--delay", type=float, default=3.0)
     args = parser.parse_args()
 
@@ -144,23 +145,31 @@ def main() -> None:
         pinned = f"{arxiv_id}{version}"
         print(f"fetching {pinned}: {case['title']}", flush=True)
         raw_source = args.output / "raw" / f"{pinned}.src"
-        pdf = args.output / "pdfs" / f"{arxiv_id}.pdf"
         downloaded_source = ensure_download(
             str(case["source_url"]), raw_source, str(case["source_sha256"]), args.force
         )
         if downloaded_source and args.delay:
             time.sleep(args.delay)
-        downloaded_pdf = ensure_download(
-            str(case["pdf_url"]), pdf, str(case["pdf_sha256"]), args.force
-        )
+        downloaded_pdf = False
+        pdf: Path | None = None
+        if not args.source_only:
+            if "pdf_url" not in case or "pdf_sha256" not in case:
+                raise ValueError(
+                    "selected manifest does not declare PDF artifacts; use --source-only"
+                )
+            pdf = args.output / "pdfs" / f"{arxiv_id}.pdf"
+            downloaded_pdf = ensure_download(
+                str(case["pdf_url"]), pdf, str(case["pdf_sha256"]), args.force
+            )
         safe_extract(raw_source, args.output / "sources" / arxiv_id, str(case["toplevel"]), args.force)
         receipt = {
             "arxiv_id": arxiv_id,
             "version": version,
             "source_sha256": sha256(raw_source),
-            "pdf_sha256": sha256(pdf),
             "redistribution": "remote_only",
         }
+        if pdf is not None:
+            receipt["pdf_sha256"] = sha256(pdf)
         receipt_path = args.output / "receipts" / f"{pinned}.json"
         receipt_path.parent.mkdir(parents=True, exist_ok=True)
         receipt_path.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")

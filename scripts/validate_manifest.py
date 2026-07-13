@@ -12,7 +12,7 @@ DEFAULT_MANIFEST = ROOT / "corpus" / "famous-arxiv-non-cc0.json"
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Validate the external paper corpus manifest.")
+    parser = argparse.ArgumentParser(description="Validate a remote-only paper manifest.")
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     args = parser.parse_args()
     payload = read_manifest(args.manifest)

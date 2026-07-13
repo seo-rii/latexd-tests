@@ -7,10 +7,16 @@ from urllib.parse import urlparse
 
 
 ARXIV_LICENSE = "https://arxiv.org/licenses/nonexclusive-distrib/1.0/"
+CC0_LICENSE = "http://creativecommons.org/publicdomain/zero/1.0/"
 ARXIV_ID = re.compile(r"^[0-9]{4}\.[0-9]{4,5}$")
 VERSION = re.compile(r"^v[1-9][0-9]*$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 TIERS = {"smoke", "full"}
+PURPOSES = {"compatibility_oracle", "renderer_benchmark"}
+LICENSE_RIGHTS = {
+    ARXIV_LICENSE: "arxiv_nonexclusive_distribution",
+    CC0_LICENSE: "cc0_1_0",
+}
 FINDINGS = {
     "build_failed",
     "internal_token_count_below_budget",
@@ -45,6 +51,14 @@ def validate_manifest(payload: object) -> None:
         raise ManifestError("suite_license must be MIT")
     if payload.get("artifact_policy") != "remote_only":
         raise ManifestError("artifact_policy must be remote_only")
+    purpose = payload.get("purpose", "compatibility_oracle")
+    if purpose not in PURPOSES:
+        raise ManifestError("purpose must be compatibility_oracle or renderer_benchmark")
+    if purpose == "renderer_benchmark":
+        if payload.get("latex_engine") != "pdflatex":
+            raise ManifestError("renderer benchmark latex_engine must be pdflatex")
+        if payload.get("measurement") != "cold_single_pass":
+            raise ManifestError("renderer benchmark measurement must be cold_single_pass")
     cases = payload.get("cases")
     if not isinstance(cases, list) or not cases:
         raise ManifestError("cases must be a non-empty array")
@@ -72,10 +86,13 @@ def validate_manifest(payload: object) -> None:
         toplevel = PurePosixPath(case["toplevel"])
         if toplevel.is_absolute() or ".." in toplevel.parts:
             raise ManifestError(f"{label}: toplevel must be a safe relative path")
-        if case.get("license") != ARXIV_LICENSE:
+        license_url = case.get("license")
+        if license_url not in LICENSE_RIGHTS:
             raise ManifestError(f"{label}: unexpected license URL")
-        if case.get("rights") != "arxiv_nonexclusive_distribution":
+        if case.get("rights") != LICENSE_RIGHTS[license_url]:
             raise ManifestError(f"{label}: unexpected rights classification")
+        if purpose == "renderer_benchmark" and license_url != CC0_LICENSE:
+            raise ManifestError(f"{label}: renderer benchmark cases must be CC0")
         if case.get("redistribution") != "remote_only":
             raise ManifestError(f"{label}: paper artifacts must be remote_only")
         if case.get("ci_tier") not in TIERS:
@@ -83,8 +100,15 @@ def validate_manifest(payload: object) -> None:
 
         pinned = f"{arxiv_id}{version}"
         _validate_arxiv_url(case.get("source_url"), pinned, "e-print", label)
+        for field in ("source_sha256",):
+            digest = case.get(field)
+            if not isinstance(digest, str) or not SHA256.fullmatch(digest):
+                raise ManifestError(f"{label}: {field} must be lowercase SHA-256")
+        if purpose == "renderer_benchmark":
+            continue
+
         _validate_arxiv_url(case.get("pdf_url"), pinned, "pdf", label)
-        for field in ("source_sha256", "pdf_sha256"):
+        for field in ("pdf_sha256",):
             digest = case.get(field)
             if not isinstance(digest, str) or not SHA256.fullmatch(digest):
                 raise ManifestError(f"{label}: {field} must be lowercase SHA-256")

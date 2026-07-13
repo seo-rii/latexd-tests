@@ -15,6 +15,11 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from audit_repository import audit_repository  # noqa: E402
 from fetch_corpus import safe_extract, sha256  # noqa: E402
 from manifest import ManifestError, read_manifest, select_cases, validate_manifest  # noqa: E402
+from run_renderer_benchmark import (  # noqa: E402
+    run_cold_renderer,
+    sample_statistics,
+    write_benchmark_reports,
+)
 from run_suite import unexpected_findings, write_summary  # noqa: E402
 
 
@@ -35,6 +40,22 @@ class ManifestTests(unittest.TestCase):
         payload["cases"][0]["redistribution"] = "vendored"
         payload["cases"][0]["source_url"] = "https://arxiv.org/e-print/1706.03762"
         with self.assertRaises(ManifestError):
+            validate_manifest(payload)
+
+    def test_renderer_benchmark_manifest_is_valid_and_cc0(self) -> None:
+        payload = read_manifest(ROOT / "corpus" / "render-benchmarks-cc0.json")
+        cases = select_cases(payload, "smoke", set())
+        self.assertGreaterEqual(len(cases), 2)
+        self.assertEqual(payload["measurement"], "cold_single_pass")
+        self.assertTrue(all(case["rights"] == "cc0_1_0" for case in cases))
+
+    def test_renderer_benchmark_manifest_rejects_non_cc0_papers(self) -> None:
+        payload = json.loads(
+            (ROOT / "corpus" / "render-benchmarks-cc0.json").read_text(encoding="utf-8")
+        )
+        payload["cases"][0]["license"] = "https://arxiv.org/licenses/nonexclusive-distrib/1.0/"
+        payload["cases"][0]["rights"] = "arxiv_nonexclusive_distribution"
+        with self.assertRaisesRegex(ManifestError, "must be CC0"):
             validate_manifest(payload)
 
 
@@ -129,6 +150,85 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(
             unexpected_findings(case, {"metric_findings": ["timed_out"]}), {"timed_out"}
         )
+
+
+class RendererBenchmarkTests(unittest.TestCase):
+    def test_sample_statistics_reports_average_median_and_spread(self) -> None:
+        summary = sample_statistics([10.0, 20.0, 30.0])
+        self.assertEqual(summary["mean_ms"], 20.0)
+        self.assertEqual(summary["median_ms"], 20.0)
+        self.assertEqual(summary["min_ms"], 10.0)
+        self.assertEqual(summary["max_ms"], 30.0)
+        self.assertAlmostEqual(summary["stddev_ms"], 8.165, places=3)
+
+    def test_cold_runner_requires_each_renderer_to_write_a_pdf(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source"
+            source.mkdir()
+            (source / "main.tex").write_text("\\documentclass{article}\n", encoding="utf-8")
+            latexd = root / "latexd"
+            latexd.write_text(
+                """#!/usr/bin/env python3
+import pathlib
+import sys
+if "--version" in sys.argv:
+    print("latexd fake")
+    raise SystemExit(0)
+output = pathlib.Path(sys.argv[sys.argv.index("--output-dir") + 1])
+output.mkdir(parents=True, exist_ok=True)
+(output / "display-list.pdf").write_bytes(b"%PDF-1.4\\n")
+""",
+                encoding="utf-8",
+            )
+            pdflatex = root / "pdflatex"
+            pdflatex.write_text(
+                """#!/usr/bin/env python3
+import pathlib
+import sys
+if "--version" in sys.argv:
+    print("pdfTeX fake")
+    raise SystemExit(0)
+output = pathlib.Path(sys.argv[sys.argv.index("-output-directory") + 1])
+output.mkdir(parents=True, exist_ok=True)
+(output / "main.pdf").write_bytes(b"%PDF-1.4\\n")
+""",
+                encoding="utf-8",
+            )
+            latexd.chmod(0o755)
+            pdflatex.chmod(0o755)
+            for renderer, binary in (("latexd", latexd), ("pdflatex", pdflatex)):
+                elapsed_ms, pdf_bytes = run_cold_renderer(
+                    renderer, binary, source, "main.tex", "test-case", 10
+                )
+                self.assertGreater(elapsed_ms, 0)
+                self.assertEqual(pdf_bytes, 9)
+
+    def test_benchmark_artifact_contains_metrics_but_not_local_paths_or_text(self) -> None:
+        report = {
+            "status": "passed",
+            "methodology": {"iterations": 3, "warmups": 1},
+            "suite": {"latexd_speedup_vs_pdflatex": 2.0},
+            "cases": [
+                {
+                    "title": "A Paper",
+                    "status": "passed",
+                    "latexd_speedup_vs_pdflatex": 2.0,
+                    "renderers": {
+                        "latexd": {"mean_ms": 10.0, "samples_ms": [9.0, 10.0, 11.0]},
+                        "pdflatex": {"mean_ms": 20.0, "samples_ms": [19.0, 20.0, 21.0]},
+                    },
+                }
+            ],
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            report_dir = Path(temporary)
+            write_benchmark_reports(report, report_dir)
+            artifact = (report_dir / "summary.json").read_text(encoding="utf-8")
+            markdown = (report_dir / "summary.md").read_text(encoding="utf-8")
+            self.assertNotIn("/home/", artifact)
+            self.assertNotIn("\\documentclass", artifact)
+            self.assertIn("2.000x", markdown)
 
 
 if __name__ == "__main__":
