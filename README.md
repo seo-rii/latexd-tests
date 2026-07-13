@@ -40,6 +40,8 @@ checks SHA-256 before extracting anything and never uploads paper artifacts.
 Each paper runs in a separate process with time and memory limits. The manifest
 records narrowly allowed findings for current incompatibilities; a new finding
 fails CI, while removal of an old finding is accepted as an improvement.
+CI also audits every Git-tracked path and rejects paper-like extensions, binary
+signatures, and files larger than 1 MiB.
 
 ## CI integration
 

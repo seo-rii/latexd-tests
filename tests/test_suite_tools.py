@@ -12,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from audit_repository import audit_repository  # noqa: E402
 from fetch_corpus import safe_extract, sha256  # noqa: E402
 from manifest import ManifestError, read_manifest, select_cases, validate_manifest  # noqa: E402
 from run_suite import unexpected_findings, write_summary  # noqa: E402
@@ -35,6 +36,26 @@ class ManifestTests(unittest.TestCase):
         payload["cases"][0]["source_url"] = "https://arxiv.org/e-print/1706.03762"
         with self.assertRaises(ManifestError):
             validate_manifest(payload)
+
+
+class RepositoryAuditTests(unittest.TestCase):
+    def test_audit_rejects_disguised_and_named_paper_artifacts(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "paper.tex").write_text("paper", encoding="utf-8")
+            (root / "payload.bin").write_bytes(b"%PDF-1.7\n")
+            findings = audit_repository(root, [Path("paper.tex"), Path("payload.bin")])
+            self.assertTrue(any("paper.tex" in finding for finding in findings))
+            self.assertTrue(any("tracked PDF artifact" in finding for finding in findings))
+
+    def test_audit_accepts_harness_source_and_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "manifest.json").write_text("{}", encoding="utf-8")
+            (root / "harness.py").write_text("pass\n", encoding="utf-8")
+            self.assertEqual(
+                audit_repository(root, [Path("manifest.json"), Path("harness.py")]), []
+            )
 
 
 class ExtractionTests(unittest.TestCase):

@@ -46,6 +46,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tests -v
           python3 scripts/validate_manifest.py
+          python3 scripts/audit_repository.py
 
   licensed-corpus:
     if: github.event_name != 'pull_request'

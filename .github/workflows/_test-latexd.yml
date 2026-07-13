@@ -66,6 +66,7 @@ jobs:
         run: |
           python3 -m unittest discover -s suite/tests -v
           python3 suite/scripts/validate_manifest.py
+          python3 suite/scripts/audit_repository.py
 
       - name: Run gated licensed corpus
         run: >-
