@@ -112,7 +112,11 @@ def validate_manifest(payload: object) -> None:
                 or max_page_count_delta < 0
             ):
                 raise ManifestError(f"{label}: max_page_count_delta must be non-negative")
-            for field in ("min_text_token_coverage", "min_first_page_ink_iou"):
+            for field in (
+                "min_text_token_coverage",
+                "min_page_ink_iou",
+                "min_mean_page_ink_iou",
+            ):
                 value = case.get(field)
                 if (
                     not isinstance(value, (int, float))

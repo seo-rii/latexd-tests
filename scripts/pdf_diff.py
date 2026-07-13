@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import statistics
 import subprocess
 import tempfile
 import unicodedata
@@ -41,15 +42,10 @@ def normalized_pdf_tokens(pdf: Path) -> list[str]:
     return TOKEN.findall(unicodedata.normalize("NFKC", text).casefold())
 
 
-def rasterize_first_page(pdf: Path, output_prefix: Path, dpi: int) -> GrayscaleRaster:
+def rasterize_pages(pdf: Path, output_prefix: Path, dpi: int) -> list[GrayscaleRaster]:
     run_pdf_tool(
         [
             "pdftoppm",
-            "-f",
-            "1",
-            "-l",
-            "1",
-            "-singlefile",
             "-r",
             str(dpi),
             "-gray",
@@ -57,7 +53,16 @@ def rasterize_first_page(pdf: Path, output_prefix: Path, dpi: int) -> GrayscaleR
             str(output_prefix),
         ]
     )
-    return read_pgm(output_prefix.with_suffix(".pgm"))
+    page_pattern = re.compile(rf"^{re.escape(output_prefix.name)}-([0-9]+)\.pgm$")
+    pages = []
+    for path in output_prefix.parent.glob(f"{output_prefix.name}-*.pgm"):
+        match = page_pattern.fullmatch(path.name)
+        if match is not None:
+            pages.append((int(match.group(1)), read_pgm(path)))
+    pages.sort(key=lambda item: item[0])
+    if not pages:
+        raise RuntimeError("pdftoppm did not produce any page rasters")
+    return [raster for _, raster in pages]
 
 
 def read_pgm(path: Path) -> GrayscaleRaster:
@@ -173,18 +178,33 @@ def compare_pdfs(
     raster_dpi: int = 72,
     ink_threshold: int = 245,
 ) -> dict[str, object]:
-    with tempfile.TemporaryDirectory(prefix="latexd-pdf-diff-") as temporary:
-        raster_dir = Path(temporary)
-        latexd_raster = rasterize_first_page(latexd_pdf, raster_dir / "latexd", raster_dpi)
-        pdflatex_raster = rasterize_first_page(
-            pdflatex_pdf, raster_dir / "pdflatex", raster_dpi
-        )
-    raster = {
-        "dpi": raster_dpi,
-        **raster_overlap_metrics(latexd_raster, pdflatex_raster, ink_threshold),
-    }
     latexd_pages = pdf_page_count(latexd_pdf)
     pdflatex_pages = pdf_page_count(pdflatex_pdf)
+    with tempfile.TemporaryDirectory(prefix="latexd-pdf-diff-") as temporary:
+        raster_dir = Path(temporary)
+        latexd_rasters = rasterize_pages(latexd_pdf, raster_dir / "latexd", raster_dpi)
+        pdflatex_rasters = rasterize_pages(
+            pdflatex_pdf, raster_dir / "pdflatex", raster_dpi
+        )
+    if len(latexd_rasters) != latexd_pages or len(pdflatex_rasters) != pdflatex_pages:
+        raise RuntimeError("rasterized page count does not match pdfinfo")
+    page_rasters = [
+        {
+            "page_number": page_number,
+            **raster_overlap_metrics(latexd, pdflatex, ink_threshold),
+        }
+        for page_number, (latexd, pdflatex) in enumerate(
+            zip(latexd_rasters, pdflatex_rasters), start=1
+        )
+    ]
+    ink_ious = [float(page["ink_iou"]) for page in page_rasters]
+    all_pages_raster = {
+        "dpi": raster_dpi,
+        "common_page_count": len(page_rasters),
+        "mean_ink_iou": round(statistics.fmean(ink_ious), 6),
+        "min_ink_iou": round(min(ink_ious), 6),
+        "pages": page_rasters,
+    }
     return {
         "page_count": {
             "latexd": latexd_pages,
@@ -194,7 +214,8 @@ def compare_pdfs(
         "text": text_overlap_metrics(
             normalized_pdf_tokens(latexd_pdf), normalized_pdf_tokens(pdflatex_pdf)
         ),
-        "first_page_raster": raster,
+        "first_page_raster": {"dpi": raster_dpi, **page_rasters[0]},
+        "all_pages_raster": all_pages_raster,
     }
 
 
@@ -203,7 +224,7 @@ def evaluate_pdf_comparison(
 ) -> list[str]:
     page_count = comparison["page_count"]
     text = comparison["text"]
-    raster = comparison["first_page_raster"]
+    raster = comparison["all_pages_raster"]
     assert isinstance(page_count, dict) and isinstance(text, dict) and isinstance(raster, dict)
     findings: list[str] = []
     if int(page_count["absolute_delta"]) > int(thresholds["max_page_count_delta"]):
@@ -212,6 +233,8 @@ def evaluate_pdf_comparison(
         thresholds["min_text_token_coverage"]
     ):
         findings.append("text_token_coverage_below_threshold")
-    if float(raster["ink_iou"]) < float(thresholds["min_first_page_ink_iou"]):
-        findings.append("first_page_ink_iou_below_threshold")
+    if float(raster["min_ink_iou"]) < float(thresholds["min_page_ink_iou"]):
+        findings.append("page_ink_iou_below_threshold")
+    if float(raster["mean_ink_iou"]) < float(thresholds["min_mean_page_ink_iou"]):
+        findings.append("mean_page_ink_iou_below_threshold")
     return findings

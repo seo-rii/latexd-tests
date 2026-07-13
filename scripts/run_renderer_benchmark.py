@@ -54,9 +54,9 @@ def render_markdown(report: dict[str, object]) -> str:
         "",
         (
             "| Paper | Status | latexd mean | pdflatex mean | latexd speedup | "
-            "Page delta | Text coverage | Ink IoU | Samples |"
+            "Page delta | Text coverage | Mean ink IoU | Min ink IoU | Samples |"
         ),
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     cases = report["cases"]
     assert isinstance(cases, list)
@@ -64,7 +64,9 @@ def render_markdown(report: dict[str, object]) -> str:
         assert isinstance(case, dict)
         title = str(case["title"]).replace("|", "\\|")
         if "renderers" not in case or "pdf_comparison" not in case:
-            lines.append(f"| {title} | failed | n/a | n/a | n/a | n/a | n/a | n/a | 0 |")
+            lines.append(
+                f"| {title} | failed | n/a | n/a | n/a | n/a | n/a | n/a | n/a | 0 |"
+            )
             continue
         renderers = case["renderers"]
         comparison = case["pdf_comparison"]
@@ -74,13 +76,14 @@ def render_markdown(report: dict[str, object]) -> str:
         assert isinstance(latexd, dict) and isinstance(pdflatex, dict)
         page_count = comparison["page_count"]
         text = comparison["text"]
-        raster = comparison["first_page_raster"]
+        raster = comparison["all_pages_raster"]
         assert isinstance(page_count, dict) and isinstance(text, dict) and isinstance(raster, dict)
         lines.append(
             f"| {title} | {case['status']} | {latexd['mean_ms']:.3f} ms | "
             f"{pdflatex['mean_ms']:.3f} ms | {case['latexd_speedup_vs_pdflatex']:.3f}x | "
             f"{page_count['absolute_delta']} | "
-            f"{text['pdflatex_unique_token_coverage']:.3f} | {raster['ink_iou']:.3f} | "
+            f"{text['pdflatex_unique_token_coverage']:.3f} | "
+            f"{raster['mean_ink_iou']:.3f} | {raster['min_ink_iou']:.3f} | "
             f"{len(latexd['samples_ms'])} |"
         )
     suite = report["suite"]
@@ -395,7 +398,8 @@ def main() -> None:
             thresholds = {
                 "max_page_count_delta": case["max_page_count_delta"],
                 "min_text_token_coverage": case["min_text_token_coverage"],
-                "min_first_page_ink_iou": case["min_first_page_ink_iou"],
+                "min_page_ink_iou": case["min_page_ink_iou"],
+                "min_mean_page_ink_iou": case["min_mean_page_ink_iou"],
             }
             findings = evaluate_pdf_comparison(comparison, thresholds)
             comparison["thresholds"] = thresholds
@@ -405,7 +409,8 @@ def main() -> None:
             print(
                 f"{case_id} PDF comparison: pages={comparison['page_count']['absolute_delta']} "
                 f"text={comparison['text']['pdflatex_unique_token_coverage']:.3f} "
-                f"ink_iou={comparison['first_page_raster']['ink_iou']:.3f}",
+                f"mean_ink_iou={comparison['all_pages_raster']['mean_ink_iou']:.3f} "
+                f"min_ink_iou={comparison['all_pages_raster']['min_ink_iou']:.3f}",
                 flush=True,
             )
             if findings:

@@ -32,14 +32,18 @@ derives three comparison layers:
 - `pdftotext` output is normalized with Unicode NFKC and case folding, then
   compared as unique tokens. Coverage uses pdflatex's unique-token set as the
   denominator;
-- `pdftoppm` rasterizes the first page at 72 DPI in grayscale. Pixels below
-  `245` are ink and the report records binary ink intersection-over-union,
-  directional coverage, and differing-pixel ratio.
+- `pdftoppm` rasterizes every page at 72 DPI in grayscale. Pixels below `245`
+  are ink and the report records per-page binary ink intersection-over-union,
+  directional coverage, and differing-pixel ratio, plus suite mean and minimum
+  IoU. A page-count mismatch is reported separately; raster metrics cover each
+  page index present in both outputs.
 
 The current manifest requires a page-count delta no greater than `2`, text
-coverage of at least `0.90`, and first-page ink IoU of at least `0.05` for both
-papers. These are gross-regression gates, not pixel-equivalence claims. The
-thresholds live beside each pinned case so changes remain reviewable.
+coverage of at least `0.90`, mean ink IoU of at least `0.08` across every
+common page, and per-page ink IoU above `0.01` to reject blank or wholly
+unrelated page output. These are gross-regression gates, not pixel-equivalence
+claims. The thresholds live beside each pinned case so changes remain
+reviewable.
 
 `latexd_speedup_vs_pdflatex` is calculated as:
 

@@ -7,6 +7,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +20,7 @@ from pdf_diff import (  # noqa: E402
     GrayscaleRaster,
     evaluate_pdf_comparison,
     raster_overlap_metrics,
+    rasterize_pages,
     read_pgm,
     text_overlap_metrics,
 )
@@ -69,7 +71,7 @@ class ManifestTests(unittest.TestCase):
         payload = json.loads(
             (ROOT / "corpus" / "render-benchmarks-cc0.json").read_text(encoding="utf-8")
         )
-        payload["cases"][0]["min_first_page_ink_iou"] = 1.1
+        payload["cases"][0]["min_page_ink_iou"] = 1.1
         with self.assertRaisesRegex(ManifestError, "must be between 0 and 1"):
             validate_manifest(payload)
 
@@ -238,7 +240,10 @@ output.mkdir(parents=True, exist_ok=True)
                     "pdf_comparison": {
                         "page_count": {"absolute_delta": 0},
                         "text": {"pdflatex_unique_token_coverage": 0.95},
-                        "first_page_raster": {"ink_iou": 0.1},
+                        "all_pages_raster": {
+                            "mean_ink_iou": 0.1,
+                            "min_ink_iou": 0.08,
+                        },
                     },
                 }
             ],
@@ -262,6 +267,18 @@ class PdfDiffTests(unittest.TestCase):
             self.assertEqual((raster.width, raster.height), (2, 1))
             self.assertEqual(raster.pixels, bytes([32, 255]))
 
+    def test_rasterize_pages_sorts_padded_page_numbers_numerically(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            prefix = Path(temporary) / "paper"
+            for page_number, pixel in ((10, 10), (2, 2), (1, 1)):
+                (prefix.parent / f"{prefix.name}-{page_number:02}.pgm").write_bytes(
+                    b"P5\n1 1\n255\n" + bytes([pixel])
+                )
+            with patch("pdf_diff.run_pdf_tool", return_value=b""):
+                pages = rasterize_pages(Path("paper.pdf"), prefix, 72)
+
+            self.assertEqual([page.pixels for page in pages], [b"\x01", b"\x02", b"\x0a"])
+
     def test_text_overlap_metrics_uses_pdflatex_as_coverage_baseline(self) -> None:
         metrics = text_overlap_metrics(["a", "b", "b"], ["a", "b", "c"])
         self.assertEqual(metrics["common_unique_token_count"], 2)
@@ -281,19 +298,21 @@ class PdfDiffTests(unittest.TestCase):
         comparison = {
             "page_count": {"absolute_delta": 3},
             "text": {"pdflatex_unique_token_coverage": 0.8},
-            "first_page_raster": {"ink_iou": 0.04},
+            "all_pages_raster": {"mean_ink_iou": 0.04, "min_ink_iou": 0.04},
         }
         thresholds = {
             "max_page_count_delta": 2,
             "min_text_token_coverage": 0.9,
-            "min_first_page_ink_iou": 0.05,
+            "min_page_ink_iou": 0.05,
+            "min_mean_page_ink_iou": 0.06,
         }
         self.assertEqual(
             evaluate_pdf_comparison(comparison, thresholds),
             [
                 "page_count_delta_exceeded",
                 "text_token_coverage_below_threshold",
-                "first_page_ink_iou_below_threshold",
+                "page_ink_iou_below_threshold",
+                "mean_page_ink_iou_below_threshold",
             ],
         )
 
