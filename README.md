@@ -43,6 +43,27 @@ fails CI, while removal of an old finding is accepted as an improvement.
 CI also audits every Git-tracked path and rejects paper-like extensions, binary
 signatures, and files larger than 1 MiB.
 
+## Renderer benchmark
+
+[`corpus/render-benchmarks-cc0.json`](./corpus/render-benchmarks-cc0.json)
+pins two CC0 papers that both renderers must complete. The benchmark builds
+latexd in release mode, then compares repeated fresh-project `latexd render-ir`
+runs with single-pass TeX Live `pdflatex` runs:
+
+```bash
+python3 scripts/run_renderer_benchmark.py \
+  --latexd ../latexd \
+  --iterations 5 \
+  --warmups 1
+```
+
+The runner reports every sample plus mean, median, range, standard deviation,
+and `pdflatex mean / latexd mean` speedup. Compilation, downloads, and source
+copying are excluded. A renderer failure fails CI, but there is no speed
+threshold because hosted runners are noisy. See
+[`docs/renderer-benchmark.md`](./docs/renderer-benchmark.md) for the exact
+measurement contract and fidelity caveat.
+
 ## CI integration
 
 This repository runs the smoke tier on pushes and pull requests, the full tier
@@ -50,10 +71,17 @@ weekly, and either tier through `workflow_dispatch`. It also accepts a
 `latexd-push` `repository_dispatch` event for installations that provide a
 cross-repository GitHub App or fine-grained token.
 
+Trusted pushes, weekly runs, manual runs, and `latexd-push` dispatches also run
+the renderer benchmark with three measured samples per renderer and paper.
+Results appear in the Actions job summary and in a 30-day
+`renderer-benchmark-summary` artifact containing metrics-only JSON and
+Markdown.
+
 The default `latexd` integration does not need a cross-repository secret.
 `latexd/.github/workflows/ci.yml` calls this repository's reusable workflow and
-passes the exact latexd commit SHA. The test implementation stays here while
-the resulting job is attached to the triggering latexd workflow run.
+renderer benchmark, passing the exact latexd commit SHA. The implementations
+stay here while both resulting jobs are attached to the triggering latexd
+workflow run.
 
 For a separate run visible in this repository's Actions tab, create a
 fine-grained token with Actions write access only to `seo-rii/latexd-tests`,

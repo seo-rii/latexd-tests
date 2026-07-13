@@ -1,0 +1,107 @@
+name: Reusable latexd renderer benchmark
+
+on:
+  workflow_call:
+    inputs:
+      latexd_ref:
+        description: Exact latexd branch, tag, or commit to benchmark
+        required: true
+        type: string
+      suite_ref:
+        description: Exact latexd-tests branch, tag, or commit containing the harness
+        required: false
+        default: main
+        type: string
+      iterations:
+        description: Measured fresh-project samples per renderer and paper
+        required: false
+        default: 3
+        type: number
+
+permissions:
+  contents: read
+
+jobs:
+  renderer-benchmark:
+    name: latexd vs pdflatex (${{ inputs.iterations }} samples)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out test suite
+        uses: actions/checkout@v4
+        with:
+          repository: seo-rii/latexd-tests
+          ref: ${{ inputs.suite_ref }}
+          path: suite
+          persist-credentials: false
+
+      - name: Check out latexd
+        uses: actions/checkout@v4
+        with:
+          repository: seo-rii/latexd
+          ref: ${{ inputs.latexd_ref }}
+          path: latexd
+          persist-credentials: false
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: latexd
+          cache-on-failure: true
+
+      - name: Install TeX Live benchmark engine
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y \
+            texlive-fonts-recommended \
+            texlive-latex-base \
+            texlive-latex-extra \
+            texlive-latex-recommended \
+            texlive-publishers \
+            texlive-science
+
+      - name: Validate benchmark harness
+        run: |
+          python3 -m unittest discover -s suite/tests -v
+          python3 suite/scripts/validate_manifest.py \
+            --manifest suite/corpus/render-benchmarks-cc0.json
+          python3 suite/scripts/audit_repository.py
+
+      - name: Benchmark renderer processes
+        run: >-
+          python3 suite/scripts/run_renderer_benchmark.py
+          --latexd latexd
+          --manifest suite/corpus/render-benchmarks-cc0.json
+          --corpus "${{ runner.temp }}/latexd-benchmark-corpus"
+          --report-dir "${{ runner.temp }}/latexd-renderer-benchmark"
+          --iterations "${{ inputs.iterations }}"
+          --warmups 1
+
+      - name: Publish benchmark in job summary
+        if: always()
+        shell: bash
+        run: |
+          report="${{ runner.temp }}/latexd-renderer-benchmark/summary.md"
+          if [[ -f "$report" ]]; then
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload metrics-only benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: renderer-benchmark-summary
+          path: |
+            ${{ runner.temp }}/latexd-renderer-benchmark/summary.json
+            ${{ runner.temp }}/latexd-renderer-benchmark/summary.md
+          if-no-files-found: ignore
+          retention-days: 30
