@@ -13,6 +13,14 @@ VERSION = re.compile(r"^v[1-9][0-9]*$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 TIERS = {"smoke", "full"}
 PURPOSES = {"compatibility_oracle", "renderer_benchmark"}
+RENDER_MODES = {"semantic_layout", "included_pdf_passthrough", "mixed"}
+OPTIONAL_FIDELITY_THRESHOLDS = (
+    "min_pdflatex_unique_token_coverage",
+    "min_latexd_unique_token_coverage",
+    "min_unique_token_jaccard",
+    "min_page_ink_iou",
+    "min_mean_page_ink_iou",
+)
 LICENSE_RIGHTS = {
     ARXIV_LICENSE: "arxiv_nonexclusive_distribution",
     CC0_LICENSE: "cc0_1_0",
@@ -29,6 +37,13 @@ FINDINGS = {
     "resource_exhausted",
     "process_failed",
     "build_failure_fingerprint_changed",
+    "fidelity_evaluation_failed",
+    "render_mode_mismatch",
+    "pdflatex_unique_token_coverage_below_threshold",
+    "latexd_unique_token_coverage_below_threshold",
+    "unique_token_jaccard_below_threshold",
+    "page_ink_iou_below_threshold",
+    "mean_page_ink_iou_below_threshold",
 }
 
 
@@ -138,6 +153,17 @@ def validate_manifest(payload: object) -> None:
         for field in ("min_common_token_ratio", "min_first_page_ink_ratio"):
             value = case.get(field)
             if not isinstance(value, (int, float)) or isinstance(value, bool) or not 0 <= value <= 1:
+                raise ManifestError(f"{label}: {field} must be between 0 and 1")
+        expected_render_mode = case.get("expected_render_mode")
+        if expected_render_mode is not None and expected_render_mode not in RENDER_MODES:
+            raise ManifestError(f"{label}: unexpected expected_render_mode")
+        for field in OPTIONAL_FIDELITY_THRESHOLDS:
+            value = case.get(field)
+            if value is not None and (
+                not isinstance(value, (int, float))
+                or isinstance(value, bool)
+                or not 0 <= value <= 1
+            ):
                 raise ManifestError(f"{label}: {field} must be between 0 and 1")
         allowed_findings = case.get("allowed_findings", [])
         if not isinstance(allowed_findings, list) or any(

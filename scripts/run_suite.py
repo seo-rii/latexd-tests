@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 from manifest import read_manifest, select_cases
+from pdf_diff import compare_pdfs, evaluate_pdf_comparison
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,6 +19,14 @@ DEFAULT_MANIFEST = ROOT / "corpus" / "famous-arxiv-non-cc0.json"
 DEFAULT_CORPUS = Path.home() / ".cache" / "latexd-tests" / "corpus"
 DEFAULT_REPORTS = ROOT / "artifacts"
 MAX_PRINTED_LOG_BYTES = 1024 * 1024
+DEFAULT_RASTER_DPI = 36
+FIDELITY_THRESHOLD_FIELDS = (
+    "min_pdflatex_unique_token_coverage",
+    "min_latexd_unique_token_coverage",
+    "min_unique_token_jaccard",
+    "min_page_ink_iou",
+    "min_mean_page_ink_iou",
+)
 
 
 def write_summary(report: dict[str, object], output: Path) -> None:
@@ -44,6 +53,9 @@ def write_summary(report: dict[str, object], output: Path) -> None:
                     "internal_token_count",
                     "common_unique_token_ratio",
                     "normalized_common_unique_token_ratio",
+                    "render_mode",
+                    "expected_render_mode",
+                    "pdf_comparison",
                     "metric_findings",
                 )
             }
@@ -53,6 +65,66 @@ def write_summary(report: dict[str, object], output: Path) -> None:
         + "\n",
         encoding="utf-8",
     )
+
+
+def classify_render_mode(document_ir_path: Path) -> str:
+    payload = json.loads(document_ir_path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("Document IR root must be an object")
+    blocks = payload.get("blocks")
+    if not isinstance(blocks, list):
+        raise ValueError("Document IR blocks must be an array")
+    block_kinds: list[str] = []
+    for index, block in enumerate(blocks):
+        if not isinstance(block, dict) or not isinstance(block.get("kind"), str):
+            raise ValueError(f"Document IR block {index} must have a string kind")
+        block_kinds.append(str(block["kind"]))
+    included_pdf_pages = sum(kind == "included_pdf_page" for kind in block_kinds)
+    if included_pdf_pages == 0:
+        return "semantic_layout"
+    if included_pdf_pages == len(block_kinds):
+        return "included_pdf_passthrough"
+    return "mixed"
+
+
+def evaluate_case_fidelity(
+    case: dict[str, object], case_report: dict[str, object], *, raster_dpi: int
+) -> dict[str, object]:
+    artifact_paths: dict[str, Path] = {}
+    for field in ("internal_pdf", "oracle_pdf", "internal_document_ir"):
+        value = case_report.get(field)
+        if not isinstance(value, str) or not value:
+            raise ValueError(f"successful render report is missing {field}")
+        path = Path(value)
+        if not path.is_file():
+            raise ValueError(f"successful render report {field} does not exist")
+        artifact_paths[field] = path
+
+    render_mode = classify_render_mode(artifact_paths["internal_document_ir"])
+    comparison = compare_pdfs(
+        artifact_paths["internal_pdf"], artifact_paths["oracle_pdf"], raster_dpi=raster_dpi
+    )
+    thresholds = {
+        field: case[field] for field in FIDELITY_THRESHOLD_FIELDS if field in case
+    }
+    comparison_findings = evaluate_pdf_comparison(comparison, thresholds)
+    comparison["thresholds"] = thresholds
+    comparison["findings"] = comparison_findings
+
+    result = dict(case_report)
+    result["render_mode"] = render_mode
+    result["pdf_comparison"] = comparison
+    findings = [str(finding) for finding in result.get("metric_findings", [])]
+    for finding in comparison_findings:
+        if finding not in findings:
+            findings.append(finding)
+    expected_render_mode = case.get("expected_render_mode")
+    if expected_render_mode is not None:
+        result["expected_render_mode"] = expected_render_mode
+        if render_mode != expected_render_mode and "render_mode_mismatch" not in findings:
+            findings.append("render_mode_mismatch")
+    result["metric_findings"] = findings
+    return result
 
 
 def unexpected_findings(case: dict[str, object], report: dict[str, object]) -> set[str]:
@@ -80,8 +152,16 @@ def main() -> None:
     parser.add_argument("--no-fetch", action="store_true")
     parser.add_argument("--case-timeout", type=int, default=120)
     parser.add_argument("--memory-limit-mib", type=int, default=3072)
+    parser.add_argument(
+        "--raster-dpi",
+        type=int,
+        default=DEFAULT_RASTER_DPI,
+        help=f"all-page fidelity raster DPI (default: {DEFAULT_RASTER_DPI})",
+    )
     parser.add_argument("--report-only", action="store_true")
     args = parser.parse_args()
+    if args.raster_dpi <= 0:
+        parser.error("--raster-dpi must be positive")
 
     latexd = args.latexd.resolve()
     if not (latexd / "Cargo.toml").is_file():
@@ -221,6 +301,33 @@ def main() -> None:
             if not isinstance(report_cases, list) or len(report_cases) != 1:
                 raise SystemExit(f"oracle report for {arxiv_id} must contain exactly one case")
             case_report = report_cases[0]
+            if not isinstance(case_report, dict):
+                raise SystemExit(f"oracle report for {arxiv_id} case must be an object")
+            case_findings = set(case_report.get("metric_findings", []))
+            if "build_failed" not in case_findings:
+                try:
+                    case_report = evaluate_case_fidelity(
+                        case, case_report, raster_dpi=args.raster_dpi
+                    )
+                except (OSError, RuntimeError, ValueError) as error:
+                    print(f"{arxiv_id} fidelity evaluation failed: {error}")
+                    findings = [
+                        str(finding) for finding in case_report.get("metric_findings", [])
+                    ]
+                    if "fidelity_evaluation_failed" not in findings:
+                        findings.append("fidelity_evaluation_failed")
+                    case_report["metric_findings"] = findings
+                else:
+                    text = case_report["pdf_comparison"]["text"]
+                    raster = case_report["pdf_comparison"]["all_pages_raster"]
+                    print(
+                        f"{arxiv_id} fidelity: mode={case_report['render_mode']} "
+                        f"recall={text['pdflatex_unique_token_coverage']:.3f} "
+                        f"precision={text['latexd_unique_token_coverage']:.3f} "
+                        f"jaccard={text['unique_token_jaccard']:.3f} "
+                        f"mean_ink_iou={raster['mean_ink_iou']:.3f} "
+                        f"min_ink_iou={raster['min_ink_iou']:.3f}"
+                    )
         reports.append(case_report)
         unexpected = unexpected_findings(case, case_report)
         if unexpected:

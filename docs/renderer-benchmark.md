@@ -30,8 +30,10 @@ derives three comparison layers:
 
 - `pdfinfo` reports the absolute page-count delta;
 - `pdftotext` output is normalized with Unicode NFKC and case folding, then
-  compared as unique tokens. Coverage uses pdflatex's unique-token set as the
-  denominator;
+  compared as unique tokens. `pdflatex_unique_token_coverage` uses pdflatex's
+  set as the denominator (recall), `latexd_unique_token_coverage` uses latexd's
+  set (precision), and `unique_token_jaccard` uses the union. The current
+  benchmark threshold gates recall while all three values remain in JSON;
 - `pdftoppm` rasterizes every page at 72 DPI in grayscale. Pixels below `245`
   are ink and the report records per-page binary ink intersection-over-union,
   directional coverage, and differing-pixel ratio, plus suite mean and minimum

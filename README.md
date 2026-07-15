@@ -26,7 +26,7 @@ harness and metadata only.
 
 Prerequisites are Python 3.11+, a stable Rust toolchain, and Poppler utilities
 (`pdftotext`, `pdfinfo`, and `pdftoppm`). The smoke tier downloads three fixed
-paper versions and runs latexd's PDF text, page-count, first-page raster, and
+paper versions and runs latexd's PDF text, page-count, all-page raster, and
 resource-bound oracle:
 
 ```bash
@@ -40,6 +40,12 @@ checks SHA-256 before extracting anything and never uploads paper artifacts.
 Each paper runs in a separate process with time and memory limits. The manifest
 requires every pinned paper to build and pass its text, page-count, raster, and
 resource checks without an allowed finding; any new finding fails CI.
+The fidelity pass rasterizes every common page at 36 DPI by default; use
+`--raster-dpi` to change that local/CI tradeoff. Reports distinguish semantic
+layout, included-PDF passthrough, and mixed render paths by inspecting the
+generated Document IR. See
+[`docs/licensed-corpus-fidelity.md`](./docs/licensed-corpus-fidelity.md) for the
+metric definitions, measured baselines, and calibrated per-paper gates.
 CI also audits every Git-tracked path and rejects paper-like extensions, binary
 signatures, and files larger than 1 MiB.
 
@@ -60,8 +66,8 @@ python3 scripts/run_renderer_benchmark.py \
 The runner reports every sample plus mean, median, range, standard deviation,
 and `pdflatex mean / latexd mean` speedup. Compilation, downloads, and source
 copying are excluded. After timing, an additional render compares page count,
-normalized extracted-text coverage, and per-page raster ink overlap across
-every page index produced by both renderers. Those
+normalized extracted-text recall, precision, Jaccard overlap, and per-page
+raster ink overlap across every page index produced by both renderers. Those
 correctness metrics are gated but excluded from timing. A renderer or diff
 failure fails CI, but there is no speed threshold because hosted runners are
 noisy. See

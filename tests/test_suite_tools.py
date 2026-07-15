@@ -18,6 +18,7 @@ from fetch_corpus import safe_extract, sha256  # noqa: E402
 from manifest import ManifestError, read_manifest, select_cases, validate_manifest  # noqa: E402
 from pdf_diff import (  # noqa: E402
     GrayscaleRaster,
+    compare_pdfs,
     evaluate_pdf_comparison,
     raster_overlap_metrics,
     rasterize_pages,
@@ -29,7 +30,12 @@ from run_renderer_benchmark import (  # noqa: E402
     sample_statistics,
     write_benchmark_reports,
 )
-from run_suite import unexpected_findings, write_summary  # noqa: E402
+from run_suite import (  # noqa: E402
+    classify_render_mode,
+    evaluate_case_fidelity,
+    unexpected_findings,
+    write_summary,
+)
 
 
 class ManifestTests(unittest.TestCase):
@@ -41,6 +47,29 @@ class ManifestTests(unittest.TestCase):
         self.assertGreaterEqual(len(smoke), 3)
         self.assertLess(len(smoke), len(full))
         self.assertTrue(all(case["redistribution"] == "remote_only" for case in full))
+
+    def test_repository_manifest_gates_render_mode_and_measured_fidelity(self) -> None:
+        payload = read_manifest(ROOT / "corpus" / "famous-arxiv-non-cc0.json")
+        cases = payload["cases"]
+        self.assertTrue(all("expected_render_mode" in case for case in cases))
+        self.assertTrue(
+            all(
+                all(
+                    field in case
+                    for field in (
+                        "min_pdflatex_unique_token_coverage",
+                        "min_latexd_unique_token_coverage",
+                        "min_unique_token_jaccard",
+                        "min_mean_page_ink_iou",
+                    )
+                )
+                for case in cases
+            )
+        )
+        per_page_ungated = [
+            case["arxiv_id"] for case in cases if "min_page_ink_iou" not in case
+        ]
+        self.assertEqual(per_page_ungated, ["2005.14165"])
 
     def test_manifest_rejects_unpinned_or_redistributable_artifact(self) -> None:
         payload = json.loads(
@@ -73,6 +102,40 @@ class ManifestTests(unittest.TestCase):
         )
         payload["cases"][0]["min_page_ink_iou"] = 1.1
         with self.assertRaisesRegex(ManifestError, "must be between 0 and 1"):
+            validate_manifest(payload)
+
+    def test_licensed_manifest_accepts_optional_fidelity_contract(self) -> None:
+        payload = json.loads(
+            (ROOT / "corpus" / "famous-arxiv-non-cc0.json").read_text(encoding="utf-8")
+        )
+        payload["cases"][0].update(
+            {
+                "expected_render_mode": "semantic_layout",
+                "min_pdflatex_unique_token_coverage": 0.8,
+                "min_latexd_unique_token_coverage": 0.7,
+                "min_unique_token_jaccard": 0.6,
+                "min_page_ink_iou": 0.05,
+                "min_mean_page_ink_iou": 0.1,
+            }
+        )
+        validate_manifest(payload)
+
+    def test_licensed_manifest_rejects_invalid_optional_fidelity_threshold(self) -> None:
+        payload = json.loads(
+            (ROOT / "corpus" / "famous-arxiv-non-cc0.json").read_text(encoding="utf-8")
+        )
+        payload["cases"][0]["min_latexd_unique_token_coverage"] = 1.01
+        with self.assertRaisesRegex(
+            ManifestError, "min_latexd_unique_token_coverage must be between 0 and 1"
+        ):
+            validate_manifest(payload)
+
+    def test_licensed_manifest_rejects_unknown_expected_render_mode(self) -> None:
+        payload = json.loads(
+            (ROOT / "corpus" / "famous-arxiv-non-cc0.json").read_text(encoding="utf-8")
+        )
+        payload["cases"][0]["expected_render_mode"] = "looks_close_enough"
+        with self.assertRaisesRegex(ManifestError, "unexpected expected_render_mode"):
             validate_manifest(payload)
 
 
@@ -151,6 +214,21 @@ class SummaryTests(unittest.TestCase):
                             "title": "Attention Is All You Need",
                             "internal_text": "/private/article.txt",
                             "missing_token_sample": ["copyrighted", "sample"],
+                            "render_mode": "semantic_layout",
+                            "expected_render_mode": "semantic_layout",
+                            "pdf_comparison": {
+                                "text": {
+                                    "pdflatex_unique_token_coverage": 0.8,
+                                    "latexd_unique_token_coverage": 0.7,
+                                    "unique_token_jaccard": 0.6,
+                                },
+                                "all_pages_raster": {
+                                    "dpi": 36,
+                                    "mean_ink_iou": 0.15,
+                                    "min_ink_iou": 0.1,
+                                    "pages": [{"page_number": 1, "ink_iou": 0.1}],
+                                },
+                            },
                             "metric_findings": [],
                         }
                     ],
@@ -160,6 +238,17 @@ class SummaryTests(unittest.TestCase):
             summary = output.read_text(encoding="utf-8")
             self.assertNotIn("/private/article.txt", summary)
             self.assertNotIn("copyrighted", summary)
+            parsed = json.loads(summary)
+            summary_case = parsed["cases"][0]
+            self.assertEqual(summary_case["render_mode"], "semantic_layout")
+            self.assertEqual(
+                summary_case["pdf_comparison"]["text"]["latexd_unique_token_coverage"],
+                0.7,
+            )
+            self.assertEqual(
+                summary_case["pdf_comparison"]["all_pages_raster"]["pages"][0]["ink_iou"],
+                0.1,
+            )
 
     def test_known_findings_allow_improvements_but_reject_new_regressions(self) -> None:
         case = {"allowed_findings": ["build_failed"]}
@@ -167,6 +256,107 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(
             unexpected_findings(case, {"metric_findings": ["timed_out"]}), {"timed_out"}
         )
+
+    def test_render_mode_classification_uses_document_ir_blocks(self) -> None:
+        fixtures = {
+            "semantic_layout": [{"kind": "paragraph"}, {"kind": "graphic"}],
+            "included_pdf_passthrough": [
+                {"kind": "included_pdf_page"},
+                {"kind": "included_pdf_page"},
+            ],
+            "mixed": [{"kind": "paragraph"}, {"kind": "included_pdf_page"}],
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for expected, blocks in fixtures.items():
+                with self.subTest(expected=expected):
+                    path = root / f"{expected}.json"
+                    path.write_text(json.dumps({"schema_version": 1, "blocks": blocks}))
+                    self.assertEqual(classify_render_mode(path), expected)
+
+    def test_case_fidelity_runs_low_dpi_diff_and_gates_expected_mode(self) -> None:
+        comparison = {
+            "page_count": {"absolute_delta": 0},
+            "text": {
+                "pdflatex_unique_token_coverage": 0.8,
+                "latexd_unique_token_coverage": 0.7,
+                "unique_token_jaccard": 0.6,
+            },
+            "all_pages_raster": {"mean_ink_iou": 0.1, "min_ink_iou": 0.05},
+        }
+        case = {
+            "expected_render_mode": "semantic_layout",
+            "min_pdflatex_unique_token_coverage": 0.9,
+            "min_latexd_unique_token_coverage": 0.8,
+            "min_unique_token_jaccard": 0.7,
+            "min_page_ink_iou": 0.06,
+            "min_mean_page_ink_iou": 0.11,
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            internal_pdf = root / "internal.pdf"
+            oracle_pdf = root / "oracle.pdf"
+            internal_pdf.touch()
+            oracle_pdf.touch()
+            document_ir = root / "document-ir.json"
+            document_ir.write_text(json.dumps({"blocks": [{"kind": "paragraph"}]}))
+            report = {
+                "internal_pdf": str(internal_pdf),
+                "oracle_pdf": str(oracle_pdf),
+                "internal_document_ir": str(document_ir),
+                "metric_findings": ["existing_finding"],
+            }
+            with patch("run_suite.compare_pdfs", return_value=comparison) as compare:
+                result = evaluate_case_fidelity(case, report, raster_dpi=36)
+
+        compare.assert_called_once_with(internal_pdf, oracle_pdf, raster_dpi=36)
+        self.assertEqual(result["render_mode"], "semantic_layout")
+        self.assertEqual(result["expected_render_mode"], "semantic_layout")
+        self.assertEqual(
+            result["metric_findings"],
+            [
+                "existing_finding",
+                "pdflatex_unique_token_coverage_below_threshold",
+                "latexd_unique_token_coverage_below_threshold",
+                "unique_token_jaccard_below_threshold",
+                "page_ink_iou_below_threshold",
+                "mean_page_ink_iou_below_threshold",
+            ],
+        )
+
+    def test_case_fidelity_reports_passthrough_as_render_mode_mismatch(self) -> None:
+        comparison = {
+            "page_count": {"absolute_delta": 0},
+            "text": {
+                "pdflatex_unique_token_coverage": 1.0,
+                "latexd_unique_token_coverage": 1.0,
+                "unique_token_jaccard": 1.0,
+            },
+            "all_pages_raster": {"mean_ink_iou": 1.0, "min_ink_iou": 1.0},
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            internal_pdf = root / "internal.pdf"
+            oracle_pdf = root / "oracle.pdf"
+            internal_pdf.touch()
+            oracle_pdf.touch()
+            document_ir = root / "document-ir.json"
+            document_ir.write_text(
+                json.dumps({"blocks": [{"kind": "included_pdf_page"}]})
+            )
+            report = {
+                "internal_pdf": str(internal_pdf),
+                "oracle_pdf": str(oracle_pdf),
+                "internal_document_ir": str(document_ir),
+                "metric_findings": [],
+            }
+            with patch("run_suite.compare_pdfs", return_value=comparison):
+                result = evaluate_case_fidelity(
+                    {"expected_render_mode": "semantic_layout"}, report, raster_dpi=24
+                )
+
+        self.assertEqual(result["render_mode"], "included_pdf_passthrough")
+        self.assertEqual(result["metric_findings"], ["render_mode_mismatch"])
 
 
 class RendererBenchmarkTests(unittest.TestCase):
@@ -280,10 +470,30 @@ class PdfDiffTests(unittest.TestCase):
             self.assertEqual([page.pixels for page in pages], [b"\x01", b"\x02", b"\x0a"])
 
     def test_text_overlap_metrics_uses_pdflatex_as_coverage_baseline(self) -> None:
-        metrics = text_overlap_metrics(["a", "b", "b"], ["a", "b", "c"])
+        metrics = text_overlap_metrics(["a", "b", "extra"], ["a", "b", "c", "d"])
         self.assertEqual(metrics["common_unique_token_count"], 2)
-        self.assertEqual(metrics["pdflatex_unique_token_coverage"], 0.666667)
-        self.assertEqual(metrics["unique_token_jaccard"], 0.666667)
+        self.assertEqual(metrics["pdflatex_unique_token_coverage"], 0.5)
+        self.assertEqual(metrics["latexd_unique_token_coverage"], 0.666667)
+        self.assertEqual(metrics["unique_token_jaccard"], 0.4)
+
+    def test_compare_pdfs_uses_requested_dpi_for_every_common_page(self) -> None:
+        latexd_pages = [GrayscaleRaster(1, 1, bytes([0])) for _ in range(3)]
+        pdflatex_pages = [GrayscaleRaster(1, 1, bytes([0])) for _ in range(2)]
+        with (
+            patch("pdf_diff.pdf_page_count", side_effect=[3, 2]),
+            patch(
+                "pdf_diff.rasterize_pages", side_effect=[latexd_pages, pdflatex_pages]
+            ) as rasterize,
+            patch("pdf_diff.normalized_pdf_tokens", side_effect=[["same"], ["same"]]),
+        ):
+            comparison = compare_pdfs(
+                Path("latexd.pdf"), Path("pdflatex.pdf"), raster_dpi=24
+            )
+
+        self.assertEqual(rasterize.call_args_list[0].args[2], 24)
+        self.assertEqual(rasterize.call_args_list[1].args[2], 24)
+        self.assertEqual(comparison["all_pages_raster"]["common_page_count"], 2)
+        self.assertEqual(len(comparison["all_pages_raster"]["pages"]), 2)
 
     def test_raster_overlap_metrics_reports_binary_ink_iou(self) -> None:
         latexd = GrayscaleRaster(2, 2, bytes([0, 255, 0, 255]))
@@ -313,6 +523,30 @@ class PdfDiffTests(unittest.TestCase):
                 "text_token_coverage_below_threshold",
                 "page_ink_iou_below_threshold",
                 "mean_page_ink_iou_below_threshold",
+            ],
+        )
+
+    def test_pdf_comparison_gate_reports_precision_recall_and_jaccard_separately(self) -> None:
+        comparison = {
+            "page_count": {"absolute_delta": 0},
+            "text": {
+                "pdflatex_unique_token_coverage": 0.79,
+                "latexd_unique_token_coverage": 0.69,
+                "unique_token_jaccard": 0.59,
+            },
+            "all_pages_raster": {"mean_ink_iou": 1.0, "min_ink_iou": 1.0},
+        }
+        thresholds = {
+            "min_pdflatex_unique_token_coverage": 0.8,
+            "min_latexd_unique_token_coverage": 0.7,
+            "min_unique_token_jaccard": 0.6,
+        }
+        self.assertEqual(
+            evaluate_pdf_comparison(comparison, thresholds),
+            [
+                "pdflatex_unique_token_coverage_below_threshold",
+                "latexd_unique_token_coverage_below_threshold",
+                "unique_token_jaccard_below_threshold",
             ],
         )
 

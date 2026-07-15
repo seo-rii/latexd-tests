@@ -227,14 +227,32 @@ def evaluate_pdf_comparison(
     raster = comparison["all_pages_raster"]
     assert isinstance(page_count, dict) and isinstance(text, dict) and isinstance(raster, dict)
     findings: list[str] = []
-    if int(page_count["absolute_delta"]) > int(thresholds["max_page_count_delta"]):
-        findings.append("page_count_delta_exceeded")
-    if float(text["pdflatex_unique_token_coverage"]) < float(
-        thresholds["min_text_token_coverage"]
+    if "max_page_count_delta" in thresholds and int(page_count["absolute_delta"]) > int(
+        thresholds["max_page_count_delta"]
     ):
+        findings.append("page_count_delta_exceeded")
+    if "min_text_token_coverage" in thresholds and float(
+        text["pdflatex_unique_token_coverage"]
+    ) < float(thresholds["min_text_token_coverage"]):
         findings.append("text_token_coverage_below_threshold")
-    if float(raster["min_ink_iou"]) < float(thresholds["min_page_ink_iou"]):
+    if "min_pdflatex_unique_token_coverage" in thresholds and float(
+        text["pdflatex_unique_token_coverage"]
+    ) < float(thresholds["min_pdflatex_unique_token_coverage"]):
+        findings.append("pdflatex_unique_token_coverage_below_threshold")
+    if "min_latexd_unique_token_coverage" in thresholds and float(
+        text["latexd_unique_token_coverage"]
+    ) < float(thresholds["min_latexd_unique_token_coverage"]):
+        findings.append("latexd_unique_token_coverage_below_threshold")
+    if "min_unique_token_jaccard" in thresholds and float(
+        text["unique_token_jaccard"]
+    ) < float(thresholds["min_unique_token_jaccard"]):
+        findings.append("unique_token_jaccard_below_threshold")
+    if "min_page_ink_iou" in thresholds and float(raster["min_ink_iou"]) < float(
+        thresholds["min_page_ink_iou"]
+    ):
         findings.append("page_ink_iou_below_threshold")
-    if float(raster["mean_ink_iou"]) < float(thresholds["min_mean_page_ink_iou"]):
+    if "min_mean_page_ink_iou" in thresholds and float(raster["mean_ink_iou"]) < float(
+        thresholds["min_mean_page_ink_iou"]
+    ):
         findings.append("mean_page_ink_iou_below_threshold")
     return findings
