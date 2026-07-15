@@ -32,7 +32,8 @@ class ComponentManifestTests(unittest.TestCase):
         payload = read_component_manifest(ROOT / "fixtures" / "components" / "manifest.json")
         cases = select_component_cases(payload, "smoke", set())
         categories = {str(case["category"]) for case in cases}
-        self.assertGreaterEqual(len(cases), 16)
+        self.assertGreaterEqual(len(cases), 17)
+        self.assertIn("table-resizebox", {str(case["id"]) for case in cases})
         self.assertTrue(
             {"text", "structure", "lists", "math", "tables", "citations", "layout"}
             <= categories

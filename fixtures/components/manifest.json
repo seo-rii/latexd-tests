@@ -166,6 +166,24 @@
       "min_mean_page_ink_iou": 0.05
     },
     {
+      "id": "table-resizebox",
+      "title": "Resizebox-constrained table width",
+      "category": "tables",
+      "source": "fixtures/components/table-resizebox.tex",
+      "ci_tier": "smoke",
+      "expected_event_kinds": ["raw_fallback"],
+      "expected_ir_block_kinds": ["table"],
+      "expected_draw_ops": ["text_run", "rule"],
+      "forbidden_event_kinds": [],
+      "forbidden_ir_block_kinds": ["raw_fallback"],
+      "max_page_count_delta": 0,
+      "min_pdflatex_unique_token_coverage": 0.95,
+      "min_latexd_unique_token_coverage": 0.95,
+      "min_unique_token_jaccard": 0.9,
+      "min_page_ink_iou": 0.035,
+      "min_mean_page_ink_iou": 0.035
+    },
+    {
       "id": "bibliography",
       "title": "Citation and bibliography item",
       "category": "citations",

@@ -1,0 +1,18 @@
+% SPDX-License-Identifier: MIT
+% Minimal latexd component fixture.
+\documentclass[letterpaper]{article}
+\usepackage{graphicx}
+\pdfpagewidth=\paperwidth
+\pdfpageheight=\paperheight
+\begin{document}
+\centering
+\resizebox{0.7\linewidth}{!}{%
+\begin{tabular}{|l|c|c|c|c|c|c|}
+\hline
+Model & Depth & Width & Params & FLOPs & Top-1 & Top-5 \\
+\hline
+Baseline network & 50 & 64 & 25.6M & 4.1G & 76.2 & 92.9 \\
+Wide residual network & 101 & 128 & 44.5M & 7.8G & 78.3 & 94.1 \\
+\hline
+\end{tabular}}
+\end{document}

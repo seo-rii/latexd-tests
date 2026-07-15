@@ -51,7 +51,7 @@ signatures, and files larger than 1 MiB.
 
 ## Component PDF diff
 
-The repository also vendors 16 small, MIT-licensed fixtures for isolated text,
+The repository also vendors 17 small, MIT-licensed fixtures for isolated text,
 front matter, headings, formatting, lists, math, tables, citations, references,
 links, columns, page and line breaks, and minipages. Unlike the downloaded paper
 corpus, these owned fixtures may be retained with their complete render output:
