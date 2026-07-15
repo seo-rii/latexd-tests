@@ -7,6 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_TRACKED_FILE_BYTES = 1024 * 1024
+MAX_COMPONENT_FIXTURE_BYTES = 16 * 1024
 PROHIBITED_SUFFIXES = {
     ".bbl",
     ".cls",
@@ -39,13 +40,19 @@ def audit_repository(root: Path, tracked_paths: list[Path]) -> list[str]:
         path = root / relative
         if not path.is_file():
             continue
-        if relative.suffix.lower() in PROHIBITED_SUFFIXES:
+        with path.open("rb") as handle:
+            prefix = handle.read(512)
+        owned_component_source = (
+            relative.suffix.lower() == ".tex"
+            and relative.parent == Path("fixtures/components")
+            and path.stat().st_size <= MAX_COMPONENT_FIXTURE_BYTES
+            and b"SPDX-License-Identifier: MIT" in prefix
+        )
+        if relative.suffix.lower() in PROHIBITED_SUFFIXES and not owned_component_source:
             findings.append(f"paper-like artifact extension: {relative.as_posix()}")
         size = path.stat().st_size
         if size > MAX_TRACKED_FILE_BYTES:
             findings.append(f"tracked file exceeds {MAX_TRACKED_FILE_BYTES} bytes: {relative.as_posix()}")
-        with path.open("rb") as handle:
-            prefix = handle.read(512)
         for magic, kind in PROHIBITED_MAGIC.items():
             if prefix.startswith(magic):
                 findings.append(f"tracked {kind} artifact: {relative.as_posix()}")

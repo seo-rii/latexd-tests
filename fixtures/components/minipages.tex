@@ -1,0 +1,14 @@
+% SPDX-License-Identifier: MIT
+% Minimal latexd component fixture.
+\documentclass[letterpaper]{article}
+\pdfpagewidth=\paperwidth
+\pdfpageheight=\paperheight
+\begin{document}
+\begin{minipage}[t]{0.45\textwidth}
+Left container text wraps within its local width and remains aligned near the top.
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.45\textwidth}
+Right container text occupies the adjacent region without overlapping the left content.
+\end{minipage}
+\end{document}

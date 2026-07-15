@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from component_manifest import (
+    ROOT,
+    THRESHOLD_FIELDS,
+    read_component_manifest,
+    select_component_cases,
+)
+from pdf_diff import REQUIRED_PDF_TOOLS, compare_pdfs, evaluate_pdf_comparison
+
+
+DEFAULT_MANIFEST = ROOT / "fixtures" / "components" / "manifest.json"
+DEFAULT_REPORTS = ROOT / "component-artifacts"
+
+
+def observed_render_layers(output_dir: Path) -> dict[str, list[str]]:
+    events_payload = json.loads((output_dir / "events.json").read_text(encoding="utf-8"))
+    document_ir = json.loads((output_dir / "document-ir.json").read_text(encoding="utf-8"))
+    display_lists = json.loads(
+        (output_dir / "page-display-list.json").read_text(encoding="utf-8")
+    )
+    events = events_payload.get("events")
+    blocks = document_ir.get("blocks")
+    if not isinstance(events, list):
+        raise ValueError("events.json does not contain an events array")
+    if not isinstance(blocks, list):
+        raise ValueError("document-ir.json does not contain a blocks array")
+    if not isinstance(display_lists, list):
+        raise ValueError("page-display-list.json root is not an array")
+
+    event_kinds = {
+        str(event["event"]["kind"])
+        for event in events
+        if isinstance(event, dict)
+        and isinstance(event.get("event"), dict)
+        and isinstance(event["event"].get("kind"), str)
+    }
+    block_kinds = {
+        str(block["kind"])
+        for block in blocks
+        if isinstance(block, dict) and isinstance(block.get("kind"), str)
+    }
+    draw_ops: set[str] = set()
+    for page in display_lists:
+        if not isinstance(page, dict) or not isinstance(page.get("ops"), list):
+            raise ValueError("page display list does not contain an ops array")
+        for op in page["ops"]:
+            if isinstance(op, dict) and isinstance(op.get("kind"), str):
+                draw_ops.add(str(op["kind"]))
+            elif isinstance(op, str):
+                draw_ops.add(op)
+    return {
+        "event_kinds": sorted(event_kinds),
+        "ir_block_kinds": sorted(block_kinds),
+        "draw_ops": sorted(draw_ops),
+    }
+
+
+def evaluate_render_layers(
+    case: dict[str, object], observed: dict[str, list[str]]
+) -> list[str]:
+    findings: list[str] = []
+    contracts = (
+        ("expected_event_kinds", "event_kinds", "missing_event_kind"),
+        ("expected_ir_block_kinds", "ir_block_kinds", "missing_ir_block_kind"),
+        ("expected_draw_ops", "draw_ops", "missing_draw_op"),
+    )
+    for expected_field, observed_field, finding in contracts:
+        expected = {str(value) for value in case.get(expected_field, [])}
+        actual = set(observed[observed_field])
+        findings.extend(f"{finding}:{kind}" for kind in sorted(expected - actual))
+    forbidden_contracts = (
+        ("forbidden_event_kinds", "event_kinds", "forbidden_event_kind"),
+        ("forbidden_ir_block_kinds", "ir_block_kinds", "forbidden_ir_block_kind"),
+    )
+    for forbidden_field, observed_field, finding in forbidden_contracts:
+        forbidden = {str(value) for value in case.get(forbidden_field, [])}
+        actual = set(observed[observed_field])
+        findings.extend(f"{finding}:{kind}" for kind in sorted(forbidden & actual))
+    return findings
+
+
+def run_logged(
+    command: list[str], *, cwd: Path, log_path: Path, timeout: int, append: bool = False
+) -> None:
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    environment = os.environ.copy()
+    environment.update({"LC_ALL": "C.UTF-8", "TZ": "UTC"})
+    mode = "ab" if append else "wb"
+    with log_path.open(mode) as log:
+        if append:
+            log.write(("\n$ " + " ".join(command) + "\n").encode("utf-8"))
+        process = subprocess.run(
+            command,
+            cwd=cwd,
+            env=environment,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            timeout=timeout,
+            check=False,
+        )
+    if process.returncode != 0:
+        detail = log_path.read_bytes()[-4096:].decode("utf-8", errors="replace")
+        raise RuntimeError(
+            f"{Path(command[0]).name} exited with status {process.returncode}:\n{detail}"
+        )
+
+
+def render_component_case(
+    case: dict[str, object],
+    *,
+    latexd_binary: Path,
+    pdflatex_binary: Path,
+    report_dir: Path,
+    raster_dpi: int,
+    pdflatex_passes: int,
+    timeout: int,
+) -> dict[str, object]:
+    case_id = str(case["id"])
+    case_dir = report_dir / "cases" / case_id
+    if case_dir.exists():
+        shutil.rmtree(case_dir)
+    case_dir.mkdir(parents=True)
+    source = ROOT / str(case["source"])
+    shutil.copyfile(source, case_dir / "source.tex")
+
+    with tempfile.TemporaryDirectory(prefix=f"latexd-component-{case_id}-") as temporary:
+        project_root = Path(temporary) / "project"
+        project_root.mkdir()
+        shutil.copyfile(source, project_root / "main.tex")
+        latexd_output = case_dir / "latexd"
+        pdflatex_output = case_dir / "pdflatex"
+        latexd_output.mkdir()
+        pdflatex_output.mkdir()
+
+        run_logged(
+            [
+                str(latexd_binary),
+                "render-ir",
+                "--root",
+                str(project_root),
+                "--input",
+                "main.tex",
+                "--output-dir",
+                str(latexd_output),
+            ],
+            cwd=project_root,
+            log_path=case_dir / "latexd.log",
+            timeout=timeout,
+        )
+        pdflatex_command = [
+            str(pdflatex_binary),
+            "-interaction=nonstopmode",
+            "-halt-on-error",
+            "-file-line-error",
+            "-no-shell-escape",
+            "-output-directory",
+            str(pdflatex_output),
+            "main.tex",
+        ]
+        for pass_index in range(pdflatex_passes):
+            run_logged(
+                pdflatex_command,
+                cwd=project_root,
+                log_path=case_dir / "pdflatex.log",
+                timeout=timeout,
+                append=pass_index > 0,
+            )
+
+    latexd_pdf = case_dir / "latexd" / "display-list.pdf"
+    pdflatex_pdf = case_dir / "pdflatex" / "main.pdf"
+    if not latexd_pdf.is_file() or not pdflatex_pdf.is_file():
+        raise RuntimeError("renderer did not produce the expected PDF artifact")
+    observed = observed_render_layers(case_dir / "latexd")
+    comparison = compare_pdfs(
+        latexd_pdf,
+        pdflatex_pdf,
+        raster_dpi=raster_dpi,
+        artifact_dir=case_dir / "raster",
+    )
+    thresholds = {
+        "max_page_count_delta": case["max_page_count_delta"],
+        **{field: case[field] for field in THRESHOLD_FIELDS},
+    }
+    findings = evaluate_render_layers(case, observed)
+    findings.extend(evaluate_pdf_comparison(comparison, thresholds))
+    comparison["thresholds"] = thresholds
+    comparison["findings"] = findings
+    report = {
+        "id": case_id,
+        "title": case["title"],
+        "category": case["category"],
+        "status": "passed" if not findings else "failed",
+        "observed_layers": observed,
+        "pdf_comparison": comparison,
+        "findings": findings,
+        "artifacts": {
+            "source": "source.tex",
+            "events": "latexd/events.json",
+            "document_ir": "latexd/document-ir.json",
+            "page_display_list": "latexd/page-display-list.json",
+            "latexd_pdf": "latexd/display-list.pdf",
+            "pdflatex_pdf": "pdflatex/main.pdf",
+            "raster_dir": "raster",
+        },
+    }
+    (case_dir / "report.json").write_text(
+        json.dumps(report, indent=2) + "\n", encoding="utf-8"
+    )
+    return report
+
+
+def render_markdown(report: dict[str, object]) -> str:
+    lines = [
+        "# Component PDF diff",
+        "",
+        f"Status: **{report['status']}**",
+        "",
+        (
+            "| Component | Category | Status | Pages | Text recall | Text precision | "
+            "Jaccard | Mean ink IoU | Min ink IoU |"
+        ),
+        "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    cases = report["cases"]
+    assert isinstance(cases, list)
+    for case in cases:
+        assert isinstance(case, dict)
+        comparison = case.get("pdf_comparison")
+        if not isinstance(comparison, dict):
+            lines.append(
+                f"| {case['title']} | {case['category']} | failed | n/a | n/a | n/a | n/a | n/a | n/a |"
+            )
+            continue
+        page_count = comparison["page_count"]
+        text = comparison["text"]
+        raster = comparison["all_pages_raster"]
+        assert isinstance(page_count, dict)
+        assert isinstance(text, dict)
+        assert isinstance(raster, dict)
+        lines.append(
+            f"| {case['title']} | {case['category']} | {case['status']} | "
+            f"{page_count['latexd']}/{page_count['pdflatex']} | "
+            f"{text['pdflatex_unique_token_coverage']:.3f} | "
+            f"{text['latexd_unique_token_coverage']:.3f} | "
+            f"{text['unique_token_jaccard']:.3f} | "
+            f"{raster['mean_ink_iou']:.3f} | {raster['min_ink_iou']:.3f} |"
+        )
+    lines.extend(
+        [
+            "",
+            "Diff colors: black is shared ink, blue is latexd-only ink, and red is pdflatex-only ink.",
+            "Each case artifact also contains render events, Document IR, PageDisplayList, both PDFs, and logs.",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def resolve_latexd_binary(latexd: Path, explicit_binary: Path | None) -> Path:
+    if explicit_binary is not None:
+        binary = explicit_binary.resolve()
+    else:
+        subprocess.run(
+            ["cargo", "build", "--locked", "--release", "-p", "latexd"],
+            cwd=latexd,
+            check=True,
+        )
+        binary = latexd / "target" / "release" / "latexd"
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        raise SystemExit(f"latexd executable not found: {binary}")
+    return binary
+
+
+def resolve_named_executable(command: str) -> Path:
+    resolved = shutil.which(command)
+    if resolved is None:
+        raise SystemExit(f"executable not found: {command}")
+    # TeX selects its format from argv[0], so retain names such as `pdflatex`
+    # instead of resolving their symlink to the generic `pdftex` binary.
+    return Path(resolved).absolute()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Compare owned LaTeX component fixtures with pdflatex."
+    )
+    parser.add_argument("--latexd", type=Path, required=True)
+    parser.add_argument("--latexd-bin", type=Path)
+    parser.add_argument("--latex-bin", default="pdflatex")
+    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
+    parser.add_argument("--report-dir", type=Path, default=DEFAULT_REPORTS)
+    parser.add_argument("--tier", choices=("smoke", "full"), default="smoke")
+    parser.add_argument("--case", action="append", default=[])
+    parser.add_argument("--raster-dpi", type=int, default=72)
+    parser.add_argument("--pdflatex-passes", type=int, default=2)
+    parser.add_argument("--timeout", type=int, default=60)
+    args = parser.parse_args()
+    if args.raster_dpi <= 0:
+        parser.error("--raster-dpi must be positive")
+    if args.pdflatex_passes <= 0:
+        parser.error("--pdflatex-passes must be positive")
+    if args.timeout <= 0:
+        parser.error("--timeout must be positive")
+
+    latexd_checkout = args.latexd.resolve()
+    if not (latexd_checkout / "Cargo.toml").is_file():
+        raise SystemExit(f"latexd checkout not found: {latexd_checkout}")
+    for program in REQUIRED_PDF_TOOLS:
+        if shutil.which(program) is None:
+            raise SystemExit(f"required PDF comparison program is missing: {program}")
+    pdflatex_binary = resolve_named_executable(args.latex_bin)
+    latexd_binary = resolve_latexd_binary(latexd_checkout, args.latexd_bin)
+
+    payload = read_component_manifest(args.manifest)
+    selected = select_component_cases(payload, args.tier, set(args.case))
+    args.report_dir.mkdir(parents=True, exist_ok=True)
+    reports: list[dict[str, object]] = []
+    failures: list[str] = []
+    for case in selected:
+        case_id = str(case["id"])
+        print(f"running component diff {case_id}", flush=True)
+        try:
+            case_report = render_component_case(
+                case,
+                latexd_binary=latexd_binary,
+                pdflatex_binary=pdflatex_binary,
+                report_dir=args.report_dir,
+                raster_dpi=args.raster_dpi,
+                pdflatex_passes=args.pdflatex_passes,
+                timeout=args.timeout,
+            )
+            findings = case_report["findings"]
+            assert isinstance(findings, list)
+            if findings:
+                failures.append(f"{case_id}: {', '.join(str(item) for item in findings)}")
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+            case_report = {
+                "id": case_id,
+                "title": case["title"],
+                "category": case["category"],
+                "status": "failed",
+                "failure": str(error),
+            }
+            failures.append(f"{case_id}: {error}")
+        reports.append(case_report)
+
+    summary: dict[str, object] = {
+        "schema_version": 1,
+        "status": "failed" if failures else "passed",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "latexd_commit": subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=latexd_checkout,
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip(),
+        "suite": {
+            "passed_cases": sum(case["status"] == "passed" for case in reports),
+            "total_cases": len(reports),
+            "raster_dpi": args.raster_dpi,
+            "pdflatex_passes": args.pdflatex_passes,
+        },
+        "cases": reports,
+    }
+    (args.report_dir / "summary.json").write_text(
+        json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+    )
+    markdown = render_markdown(summary)
+    (args.report_dir / "summary.md").write_text(markdown, encoding="utf-8")
+    print(markdown)
+    if failures:
+        raise SystemExit("component diff failures:\n" + "\n".join(f"- {item}" for item in failures))
+
+
+if __name__ == "__main__":
+    main()

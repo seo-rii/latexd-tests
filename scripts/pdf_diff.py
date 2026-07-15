@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import re
 import statistics
+import struct
 import subprocess
 import tempfile
 import unicodedata
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -171,32 +173,143 @@ def raster_overlap_metrics(
     }
 
 
+def write_raster_png(path: Path, raster: GrayscaleRaster) -> None:
+    _write_png(path, raster.width, raster.height, 0, raster.pixels)
+
+
+def write_raster_diff_png(
+    path: Path,
+    latexd: GrayscaleRaster,
+    pdflatex: GrayscaleRaster,
+    ink_threshold: int,
+) -> None:
+    if not 0 <= ink_threshold <= 255:
+        raise ValueError("ink threshold must be between 0 and 255")
+    width = max(latexd.width, pdflatex.width)
+    height = max(latexd.height, pdflatex.height)
+    pixels = bytearray()
+    for y in range(height):
+        for x in range(width):
+            latexd_has_ink = (
+                x < latexd.width
+                and y < latexd.height
+                and latexd.pixels[y * latexd.width + x] < ink_threshold
+            )
+            pdflatex_has_ink = (
+                x < pdflatex.width
+                and y < pdflatex.height
+                and pdflatex.pixels[y * pdflatex.width + x] < ink_threshold
+            )
+            if latexd_has_ink and pdflatex_has_ink:
+                pixels.extend((0, 0, 0))
+            elif latexd_has_ink:
+                pixels.extend((30, 100, 255))
+            elif pdflatex_has_ink:
+                pixels.extend((255, 55, 45))
+            else:
+                pixels.extend((255, 255, 255))
+    _write_png(path, width, height, 2, bytes(pixels))
+
+
+def _write_png(path: Path, width: int, height: int, color_type: int, pixels: bytes) -> None:
+    channels = 1 if color_type == 0 else 3
+    if width <= 0 or height <= 0 or len(pixels) != width * height * channels:
+        raise ValueError("PNG pixel payload has the wrong size")
+    rows = b"".join(
+        b"\0" + pixels[row * width * channels : (row + 1) * width * channels]
+        for row in range(height)
+    )
+    payload = bytearray(b"\x89PNG\r\n\x1a\n")
+    payload.extend(
+        _png_chunk(
+            b"IHDR", struct.pack(">IIBBBBB", width, height, 8, color_type, 0, 0, 0)
+        )
+    )
+    payload.extend(_png_chunk(b"IDAT", zlib.compress(rows, level=9)))
+    payload.extend(_png_chunk(b"IEND", b""))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(payload)
+
+
+def _png_chunk(kind: bytes, data: bytes) -> bytes:
+    checksum = zlib.crc32(kind)
+    checksum = zlib.crc32(data, checksum) & 0xFFFFFFFF
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", checksum)
+
+
 def compare_pdfs(
     latexd_pdf: Path,
     pdflatex_pdf: Path,
     *,
     raster_dpi: int = 72,
     ink_threshold: int = 245,
+    artifact_dir: Path | None = None,
 ) -> dict[str, object]:
     latexd_pages = pdf_page_count(latexd_pdf)
     pdflatex_pages = pdf_page_count(pdflatex_pdf)
-    with tempfile.TemporaryDirectory(prefix="latexd-pdf-diff-") as temporary:
-        raster_dir = Path(temporary)
-        latexd_rasters = rasterize_pages(latexd_pdf, raster_dir / "latexd", raster_dpi)
-        pdflatex_rasters = rasterize_pages(
-            pdflatex_pdf, raster_dir / "pdflatex", raster_dpi
-        )
-    if len(latexd_rasters) != latexd_pages or len(pdflatex_rasters) != pdflatex_pages:
+    if artifact_dir is None:
+        with tempfile.TemporaryDirectory(prefix="latexd-pdf-diff-") as temporary:
+            return _compare_pdf_rasters(
+                latexd_pdf,
+                pdflatex_pdf,
+                latexd_pages,
+                pdflatex_pages,
+                Path(temporary),
+                raster_dpi,
+                ink_threshold,
+                False,
+            )
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    return _compare_pdf_rasters(
+        latexd_pdf,
+        pdflatex_pdf,
+        latexd_pages,
+        pdflatex_pages,
+        artifact_dir,
+        raster_dpi,
+        ink_threshold,
+        True,
+    )
+
+
+def _compare_pdf_rasters(
+    latexd_pdf: Path,
+    pdflatex_pdf: Path,
+    latexd_page_count: int,
+    pdflatex_page_count: int,
+    raster_dir: Path,
+    raster_dpi: int,
+    ink_threshold: int,
+    retain_artifacts: bool,
+) -> dict[str, object]:
+    latexd_rasters = rasterize_pages(latexd_pdf, raster_dir / "latexd", raster_dpi)
+    pdflatex_rasters = rasterize_pages(pdflatex_pdf, raster_dir / "pdflatex", raster_dpi)
+    if len(latexd_rasters) != latexd_page_count or len(pdflatex_rasters) != pdflatex_page_count:
         raise RuntimeError("rasterized page count does not match pdfinfo")
-    page_rasters = [
-        {
+    page_rasters = []
+    for page_number, (latexd, pdflatex) in enumerate(
+        zip(latexd_rasters, pdflatex_rasters), start=1
+    ):
+        page_report = {
             "page_number": page_number,
             **raster_overlap_metrics(latexd, pdflatex, ink_threshold),
         }
-        for page_number, (latexd, pdflatex) in enumerate(
-            zip(latexd_rasters, pdflatex_rasters), start=1
-        )
-    ]
+        if retain_artifacts:
+            latexd_name = f"page-{page_number:03}-latexd.png"
+            pdflatex_name = f"page-{page_number:03}-pdflatex.png"
+            diff_name = f"page-{page_number:03}-diff.png"
+            write_raster_png(raster_dir / latexd_name, latexd)
+            write_raster_png(raster_dir / pdflatex_name, pdflatex)
+            write_raster_diff_png(raster_dir / diff_name, latexd, pdflatex, ink_threshold)
+            page_report["artifacts"] = {
+                "latexd": latexd_name,
+                "pdflatex": pdflatex_name,
+                "diff": diff_name,
+            }
+        page_rasters.append(page_report)
+    if retain_artifacts:
+        for pgm in raster_dir.glob("*.pgm"):
+            pgm.unlink()
     ink_ious = [float(page["ink_iou"]) for page in page_rasters]
     all_pages_raster = {
         "dpi": raster_dpi,
@@ -207,9 +320,9 @@ def compare_pdfs(
     }
     return {
         "page_count": {
-            "latexd": latexd_pages,
-            "pdflatex": pdflatex_pages,
-            "absolute_delta": abs(latexd_pages - pdflatex_pages),
+            "latexd": latexd_page_count,
+            "pdflatex": pdflatex_page_count,
+            "absolute_delta": abs(latexd_page_count - pdflatex_page_count),
         },
         "text": text_overlap_metrics(
             normalized_pdf_tokens(latexd_pdf), normalized_pdf_tokens(pdflatex_pdf)
