@@ -1,0 +1,100 @@
+name: Reusable latexd component diff
+
+on:
+  workflow_call:
+    inputs:
+      latexd_ref:
+        description: Exact latexd branch, tag, or commit to test
+        required: true
+        type: string
+      suite_ref:
+        description: Exact latexd-tests branch, tag, or commit containing the harness
+        required: false
+        default: main
+        type: string
+      tier:
+        description: Component tier to run
+        required: false
+        default: smoke
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  component-diff:
+    name: Component PDF diff (${{ inputs.tier }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out test suite
+        uses: actions/checkout@v4
+        with:
+          repository: seo-rii/latexd-tests
+          ref: ${{ inputs.suite_ref }}
+          path: suite
+          persist-credentials: false
+
+      - name: Check out latexd
+        uses: actions/checkout@v4
+        with:
+          repository: seo-rii/latexd
+          ref: ${{ inputs.latexd_ref }}
+          path: latexd
+          persist-credentials: false
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: latexd
+          cache-on-failure: true
+
+      - name: Install TeX and PDF oracles
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y \
+            poppler-utils \
+            texlive-fonts-recommended \
+            texlive-latex-base \
+            texlive-latex-extra \
+            texlive-latex-recommended
+
+      - name: Validate component harness
+        run: |
+          python3 -m unittest discover -s suite/tests -v
+          python3 suite/scripts/validate_component_manifest.py
+          python3 suite/scripts/audit_repository.py
+
+      - name: Run component PDF diff
+        run: >-
+          python3 suite/scripts/run_component_suite.py
+          --latexd latexd
+          --tier "${{ inputs.tier }}"
+          --report-dir "${{ runner.temp }}/latexd-component-diff"
+
+      - name: Publish component summary
+        if: always()
+        shell: bash
+        run: |
+          report="${{ runner.temp }}/latexd-component-diff/summary.md"
+          if [[ -f "$report" ]]; then
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload component render artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: component-pdf-diff-${{ inputs.tier }}
+          path: ${{ runner.temp }}/latexd-component-diff
+          if-no-files-found: ignore
+          retention-days: 30

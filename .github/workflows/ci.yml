@@ -47,7 +47,17 @@ jobs:
           python3 -m unittest discover -s tests -v
           python3 scripts/validate_manifest.py
           python3 scripts/validate_manifest.py --manifest corpus/render-benchmarks-cc0.json
+          python3 scripts/validate_component_manifest.py
           python3 scripts/audit_repository.py
+
+  component-diff:
+    uses: ./.github/workflows/_component-diff.yml
+    with:
+      suite_ref: ${{ github.sha }}
+      latexd_ref: ${{ github.event.client_payload.sha || inputs.latexd_ref || 'main' }}
+      tier: ${{ (github.event_name == 'schedule' && 'full') || 'smoke' }}
+    permissions:
+      contents: read
 
   licensed-corpus:
     if: github.event_name != 'pull_request'
