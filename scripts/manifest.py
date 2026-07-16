@@ -7,13 +7,22 @@ from urllib.parse import urlparse
 
 
 ARXIV_LICENSE = "https://arxiv.org/licenses/nonexclusive-distrib/1.0/"
+ARXIV_ASSUMED_LICENSE = "https://arxiv.org/licenses/assumed-1991-2003/"
 CC0_LICENSE = "http://creativecommons.org/publicdomain/zero/1.0/"
-ARXIV_ID = re.compile(r"^[0-9]{4}\.[0-9]{4,5}$")
+CC_BY_3_LICENSE = "http://creativecommons.org/licenses/by/3.0/"
+CC_BY_LICENSE = "http://creativecommons.org/licenses/by/4.0/"
+CC_BY_SA_LICENSE = "http://creativecommons.org/licenses/by-sa/4.0/"
+CC_BY_NC_SA_LICENSE = "http://creativecommons.org/licenses/by-nc-sa/4.0/"
+CC_BY_NC_ND_LICENSE = "http://creativecommons.org/licenses/by-nc-nd/4.0/"
+ARXIV_ID = re.compile(r"(?:[0-9]{4}\.[0-9]{4,5}|[a-z][a-z0-9.-]*/[0-9]{7})$")
 VERSION = re.compile(r"^v[1-9][0-9]*$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
+FIELD = re.compile(r"^[a-z][a-z0-9_]*$")
+ARXIV_CATEGORY = re.compile(r"^[a-z-]+(?:\.[A-Za-z-]+)?$")
 TIERS = {"smoke", "full"}
 PURPOSES = {"compatibility_oracle", "renderer_benchmark"}
 RENDER_MODES = {"semantic_layout", "included_pdf_passthrough", "mixed"}
+FIDELITY_PROFILES = {"calibrated", "discovery"}
 OPTIONAL_FIDELITY_THRESHOLDS = (
     "min_pdflatex_unique_token_coverage",
     "min_latexd_unique_token_coverage",
@@ -23,7 +32,13 @@ OPTIONAL_FIDELITY_THRESHOLDS = (
 )
 LICENSE_RIGHTS = {
     ARXIV_LICENSE: "arxiv_nonexclusive_distribution",
+    ARXIV_ASSUMED_LICENSE: "arxiv_assumed_1991_2003",
     CC0_LICENSE: "cc0_1_0",
+    CC_BY_3_LICENSE: "cc_by_3_0",
+    CC_BY_LICENSE: "cc_by_4_0",
+    CC_BY_SA_LICENSE: "cc_by_sa_4_0",
+    CC_BY_NC_SA_LICENSE: "cc_by_nc_sa_4_0",
+    CC_BY_NC_ND_LICENSE: "cc_by_nc_nd_4_0",
 }
 FINDINGS = {
     "build_failed",
@@ -78,7 +93,33 @@ def validate_manifest(payload: object) -> None:
     if not isinstance(cases, list) or not cases:
         raise ManifestError("cases must be a non-empty array")
 
+    coverage_contract = payload.get("coverage_contract")
+    required_field_counts: dict[str, int] | None = None
+    if coverage_contract is not None:
+        if purpose != "compatibility_oracle" or not isinstance(coverage_contract, dict):
+            raise ManifestError("coverage_contract is only valid for compatibility oracles")
+        exact_case_count = coverage_contract.get("exact_case_count")
+        if (
+            not isinstance(exact_case_count, int)
+            or isinstance(exact_case_count, bool)
+            or exact_case_count <= 0
+        ):
+            raise ManifestError("coverage_contract.exact_case_count must be positive")
+        raw_field_counts = coverage_contract.get("field_counts")
+        if not isinstance(raw_field_counts, dict) or not raw_field_counts:
+            raise ManifestError("coverage_contract.field_counts must be a non-empty object")
+        required_field_counts = {}
+        for field, count in raw_field_counts.items():
+            if not isinstance(field, str) or not FIELD.fullmatch(field):
+                raise ManifestError("coverage_contract contains an invalid field name")
+            if not isinstance(count, int) or isinstance(count, bool) or count <= 0:
+                raise ManifestError(f"coverage_contract field {field} must have a positive count")
+            required_field_counts[field] = count
+        if sum(required_field_counts.values()) != exact_case_count:
+            raise ManifestError("coverage_contract field counts must sum to exact_case_count")
+
     seen: set[tuple[str, str]] = set()
+    actual_field_counts: dict[str, int] = {}
     for index, case in enumerate(cases):
         if not isinstance(case, dict):
             raise ManifestError(f"case {index} must be an object")
@@ -112,6 +153,23 @@ def validate_manifest(payload: object) -> None:
             raise ManifestError(f"{label}: paper artifacts must be remote_only")
         if case.get("ci_tier") not in TIERS:
             raise ManifestError(f"{label}: ci_tier must be smoke or full")
+        if required_field_counts is not None:
+            field = case.get("field")
+            if not isinstance(field, str) or not FIELD.fullmatch(field):
+                raise ManifestError(f"{label}: field must be a lowercase slug")
+            if field not in required_field_counts:
+                raise ManifestError(f"{label}: field is not declared by coverage_contract")
+            actual_field_counts[field] = actual_field_counts.get(field, 0) + 1
+            primary_category = case.get("primary_category")
+            if (
+                not isinstance(primary_category, str)
+                or not ARXIV_CATEGORY.fullmatch(primary_category)
+            ):
+                raise ManifestError(f"{label}: invalid primary_category")
+            if case.get("fidelity_profile") not in FIDELITY_PROFILES:
+                raise ManifestError(
+                    f"{label}: fidelity_profile must be calibrated or discovery"
+                )
 
         pinned = f"{arxiv_id}{version}"
         _validate_arxiv_url(case.get("source_url"), pinned, "e-print", label)
@@ -180,6 +238,18 @@ def validate_manifest(payload: object) -> None:
         if "build_failed" in allowed_findings and not fingerprints:
             raise ManifestError(f"{label}: allowed build failures require a diagnostic fingerprint")
 
+    if required_field_counts is not None:
+        exact_case_count = coverage_contract["exact_case_count"]
+        if len(cases) != exact_case_count:
+            raise ManifestError(
+                f"coverage_contract requires exactly {exact_case_count} cases, got {len(cases)}"
+            )
+        if actual_field_counts != required_field_counts:
+            raise ManifestError(
+                "coverage_contract field counts do not match cases: "
+                f"expected {required_field_counts}, got {actual_field_counts}"
+            )
+
 
 def select_cases(payload: dict[str, object], tier: str, selected_ids: set[str]) -> list[dict[str, object]]:
     if tier not in TIERS:
@@ -198,6 +268,27 @@ def select_cases(payload: dict[str, object], tier: str, selected_ids: set[str]) 
     missing = selected_ids - {str(case["arxiv_id"]) for case in selected}
     if missing:
         raise ManifestError(f"unknown or tier-excluded cases: {', '.join(sorted(missing))}")
+    return selected
+
+
+def select_shard(
+    cases: list[dict[str, object]], shard_index: int, shard_count: int
+) -> list[dict[str, object]]:
+    if (
+        not isinstance(shard_count, int)
+        or isinstance(shard_count, bool)
+        or shard_count <= 0
+    ):
+        raise ManifestError("shard_count must be a positive integer")
+    if (
+        not isinstance(shard_index, int)
+        or isinstance(shard_index, bool)
+        or not 0 <= shard_index < shard_count
+    ):
+        raise ManifestError("shard_index must be between zero and shard_count - 1")
+    selected = [case for index, case in enumerate(cases) if index % shard_count == shard_index]
+    if not selected:
+        raise ManifestError("shard contains no cases")
     return selected
 
 

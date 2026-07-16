@@ -8,38 +8,64 @@ text, or raster derivatives.
 ## Corpus
 
 [`corpus/famous-arxiv-non-cc0.json`](./corpus/famous-arxiv-non-cc0.json)
-currently pins seven papers:
+pins 100 papers across 14 fields:
 
-- Attention Is All You Need
-- BERT
-- Deep Residual Learning for Image Recognition
-- Generative Adversarial Networks
-- Adam
-- Learning Transferable Visual Models From Natural Language Supervision (CLIP)
-- Language Models are Few-Shot Learners (GPT-3)
+| Field | Papers |
+| --- | ---: |
+| Artificial intelligence | 10 |
+| Computer vision | 8 |
+| Natural language processing | 8 |
+| Computer systems and security | 8 |
+| Mathematics | 8 |
+| Statistics | 6 |
+| Astrophysics and gravity | 8 |
+| High-energy and nuclear physics | 8 |
+| Condensed matter | 8 |
+| Quantum science | 8 |
+| Quantitative biology | 6 |
+| Electrical engineering and control | 6 |
+| Quantitative finance | 4 |
+| Economics | 4 |
 
 These entries are not CC0. See [`PAPER_LICENSES.md`](./PAPER_LICENSES.md) before
 running or extending the suite. The repository's MIT license applies to the
-harness and metadata only.
+harness and metadata only. The human-reviewed selection and reproducible pinning
+process are documented in
+[`docs/licensed-corpus-curation.md`](./docs/licensed-corpus-curation.md).
 
 ## Local use
 
 Prerequisites are Python 3.11+, a stable Rust toolchain, and Poppler utilities
-(`pdftotext`, `pdfinfo`, and `pdftoppm`). The smoke tier downloads three fixed
-paper versions and runs latexd's PDF text, page-count, all-page raster, and
-resource-bound oracle:
+(`pdftotext`, `pdfinfo`, and `pdftoppm`). The smoke tier downloads ten fixed,
+cross-domain paper versions and runs latexd's PDF text, page-count, all-page
+raster, and resource-bound oracle:
 
 ```bash
 python3 scripts/validate_manifest.py
 python3 scripts/run_suite.py --latexd ../latexd --tier smoke
 ```
 
-Use `--tier full` for all papers. Downloads default to
+Use `--tier full` for all 100 papers. A local run can use the same deterministic
+ten-way partition as CI:
+
+```bash
+python3 scripts/run_suite.py \
+  --latexd ../latexd \
+  --tier full \
+  --shard-index 0 \
+  --shard-count 10
+```
+
+Downloads default to
 `~/.cache/latexd-tests/corpus`; override this with `--corpus`. The harness
 checks SHA-256 before extracting anything and never uploads paper artifacts.
 Each paper runs in a separate process with time and memory limits. The manifest
-requires every pinned paper to build and pass its text, page-count, raster, and
-resource checks without an allowed finding; any new finding fails CI.
+requires every case without a reviewed `allowed_findings` entry to build and
+pass its text, page-count, raster, and resource checks. Discovery cases may pin
+a current limitation by finding class and, for build failures, a stable
+diagnostic fingerprint. This is a regression baseline rather than a claim that
+the paper renders successfully: any new or changed finding still fails CI, and
+an improvement that removes a finding passes.
 The fidelity pass rasterizes every common page at 36 DPI by default; use
 `--raster-dpi` to change that local/CI tradeoff. Reports distinguish semantic
 layout, included-PDF passthrough, and mixed render paths by inspecting the
@@ -98,10 +124,12 @@ measurement contract and fidelity caveat.
 ## CI integration
 
 This repository runs harness and component-diff checks on pushes and pull
-requests. Trusted pushes run the licensed smoke corpus, scheduled runs use its
-full tier, and `workflow_dispatch` can select either corpus tier. The repository
-also accepts a `latexd-push` `repository_dispatch` event for installations that
-provide a cross-repository GitHub App or fine-grained token.
+requests. Trusted pushes run the ten-paper licensed smoke corpus. Scheduled
+runs execute all 100 papers as ten stable shards, with at most two corpus jobs
+fetching from arXiv concurrently. `workflow_dispatch` can select either corpus
+tier. The repository also accepts a `latexd-push` `repository_dispatch` event
+for installations that provide a cross-repository GitHub App or fine-grained
+token.
 
 Trusted pushes, weekly runs, manual runs, and `latexd-push` dispatches also run
 the renderer benchmark with three measured samples per renderer and paper.

@@ -23,9 +23,14 @@ permissions:
 
 jobs:
   licensed-corpus:
-    name: Licensed corpus (${{ inputs.tier }})
+    name: Licensed corpus (${{ inputs.tier }}, ${{ matrix.shard.label }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        shard: ${{ fromJSON(inputs.tier == 'full' && '[{"index":0,"count":10,"label":"01-of-10"},{"index":1,"count":10,"label":"02-of-10"},{"index":2,"count":10,"label":"03-of-10"},{"index":3,"count":10,"label":"04-of-10"},{"index":4,"count":10,"label":"05-of-10"},{"index":5,"count":10,"label":"06-of-10"},{"index":6,"count":10,"label":"07-of-10"},{"index":7,"count":10,"label":"08-of-10"},{"index":8,"count":10,"label":"09-of-10"},{"index":9,"count":10,"label":"10-of-10"}]' || '[{"index":0,"count":1,"label":"01-of-01"}]') }}
 
     steps:
       - name: Check out test suite
@@ -73,6 +78,8 @@ jobs:
           python3 suite/scripts/run_suite.py
           --latexd latexd
           --tier "${{ inputs.tier }}"
+          --shard-index "${{ matrix.shard.index }}"
+          --shard-count "${{ matrix.shard.count }}"
           --corpus "${{ runner.temp }}/latexd-tests-corpus"
           --report-dir "${{ runner.temp }}/latexd-tests-report"
 
@@ -80,7 +87,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: licensed-corpus-${{ inputs.tier }}-summary
+          name: licensed-corpus-${{ inputs.tier }}-${{ matrix.shard.label }}-summary
           path: ${{ runner.temp }}/latexd-tests-report/summary.json
           if-no-files-found: ignore
           retention-days: 14

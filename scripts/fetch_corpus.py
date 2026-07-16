@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path, PurePosixPath
 
-from manifest import read_manifest, select_cases
+from manifest import read_manifest, select_cases, select_shard
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -131,6 +131,8 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--tier", choices=("smoke", "full"), default="smoke")
     parser.add_argument("--case", action="append", default=[])
+    parser.add_argument("--shard-index", type=int, default=0)
+    parser.add_argument("--shard-count", type=int, default=1)
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--source-only", action="store_true")
     parser.add_argument("--delay", type=float, default=3.0)
@@ -138,6 +140,7 @@ def main() -> None:
 
     payload = read_manifest(args.manifest)
     cases = select_cases(payload, args.tier, set(args.case))
+    cases = select_shard(cases, args.shard_index, args.shard_count)
     args.output.mkdir(parents=True, exist_ok=True)
     for index, case in enumerate(cases):
         arxiv_id = str(case["arxiv_id"])

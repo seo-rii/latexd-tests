@@ -10,10 +10,15 @@ marked `remote_only`; the fetcher downloads a fixed version directly from the
 publisher named in the manifest into a local or ephemeral CI directory.
 Downloaded artifacts retain their original copyrights and license terms.
 
-The compatibility corpus papers use arXiv's
+Most compatibility-corpus papers use arXiv's
 [perpetual non-exclusive distribution license](https://arxiv.org/licenses/nonexclusive-distrib/1.0/).
-That license records a grant from the submitter to arXiv. It is not represented
-here as a redistribution license granted to this repository or its users.
+Older papers may carry arXiv's
+[assumed 1991-2003 license](https://arxiv.org/licenses/assumed-1991-2003/).
+Those records describe arXiv's distribution basis; this repository does not
+represent either one as a redistribution license granted to the repository or
+its users. A smaller number of selected papers carry a non-CC0 Creative Commons
+license. The manifest records each exact URL and a normalized rights
+classification instead of collapsing these distinct terms.
 The renderer benchmark manifest is separate and contains only papers marked
 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The repository
 still keeps those source archives remote-only to enforce one simple artifact
@@ -28,6 +33,9 @@ Consequently:
 - local and CI operators are responsible for ensuring that fetching and using
   an artifact is permitted in their jurisdiction and environment;
 - adding a paper requires recording the exact version, upstream license URL,
-  source/PDF URLs, and SHA-256 digests in the manifest.
+  source/PDF URLs, SHA-256 digests, field, and primary arXiv category in the
+  manifest;
+- every compatibility paper must expose TeX Source on its official arXiv page;
+- CC0 papers remain in the separate renderer-benchmark manifest.
 
 The manifest is an inventory, not legal advice or a sublicense.

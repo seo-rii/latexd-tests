@@ -65,18 +65,19 @@ token-budget, first-page smoke, and page-count gates remain active
 independently. A missing or invalid successful-render artifact, Poppler failure,
 or malformed Document IR adds `fidelity_evaluation_failed`.
 
-The checked-in cases use measured regression floors rather than claims of TeX
-page fidelity. The calibration run at 36 DPI produced:
+The original seven cases use measured regression floors rather than claims of
+TeX page fidelity. They have `fidelity_profile: calibrated`; the calibration
+run at 36 DPI produced:
 
 | Paper | Mode | Pages (latexd/reference) | Recall | Precision | Jaccard | Mean IoU | Min IoU |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Attention | semantic | 16/15 | 0.950 | 0.969 | 0.921 | 0.142 | 0.059 |
-| BERT | semantic | 24/16 | 0.967 | 0.949 | 0.919 | 0.196 | 0.111 |
-| GAN | semantic | 9/9 | 0.951 | 0.958 | 0.912 | 0.199 | 0.153 |
-| ResNet | semantic | 14/12 | 0.974 | 0.950 | 0.926 | 0.180 | 0.112 |
-| Adam | PDF passthrough | 15/15 | 0.995 | 1.000 | 0.995 | 0.960 | 0.921 |
-| CLIP | semantic | 65/48 | 0.930 | 0.970 | 0.904 | 0.191 | 0.028 |
-| GPT-3 | semantic | 104/75 | 0.953 | 0.942 | 0.900 | 0.123 | 0.000 |
+| Attention | semantic | 14/15 | 0.937 | 0.948 | 0.891 | 0.163 | 0.083 |
+| BERT | semantic | 21/16 | 0.952 | 0.934 | 0.892 | 0.213 | 0.094 |
+| GAN | semantic | 8/9 | 0.933 | 0.944 | 0.885 | 0.190 | 0.088 |
+| ResNet | semantic | 14/12 | 0.964 | 0.938 | 0.906 | 0.198 | 0.155 |
+| Adam | PDF passthrough | 15/15 | 0.995 | 0.999 | 0.994 | 0.959 | 0.920 |
+| CLIP | semantic | 56/48 | 0.924 | 0.953 | 0.884 | 0.199 | 0.012 |
+| GPT-3 | semantic | 58/75 | 0.945 | 0.950 | 0.900 | 0.163 | 0.000 |
 
 Every case gates the expected render mode, both directional text coverages,
 Jaccard, mean all-page IoU, and page-count delta. Six cases also gate minimum
@@ -90,6 +91,17 @@ semantic-layout evidence by its required render mode.
 Thresholds include headroom below these observations for toolchain and raster
 variation. Raising them requires a fresh full-suite calibration; lowering or
 removing them should be treated as a reviewed contract change.
+
+The other 93 papers have `fidelity_profile: discovery`. A case without a known
+finding requires a successful isolated process, a nontrivial internal text
+result, reference-text overlap, bounded page-count drift, and a nonblank
+first-page raster. A case beyond current compatibility instead records the
+exact allowed finding and a stable build-diagnostic fingerprint where
+applicable. These entries make the limitation visible while rejecting new or
+changed failures; they are not successful-render claims. Full text and
+all-page raster metrics are recorded whenever a build reaches comparison, but
+per-paper Jaccard and IoU floors are added only after repeatable local and CI
+observations.
 
 Example optional contract:
 

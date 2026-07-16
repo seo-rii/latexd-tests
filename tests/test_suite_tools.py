@@ -14,8 +14,19 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from audit_repository import audit_repository  # noqa: E402
+from baseline_known_findings import (  # noqa: E402
+    apply_known_findings,
+    choose_fingerprints,
+    stable_diagnostic_fingerprint,
+)
 from fetch_corpus import safe_extract, sha256  # noqa: E402
-from manifest import ManifestError, read_manifest, select_cases, validate_manifest  # noqa: E402
+from manifest import (  # noqa: E402
+    ManifestError,
+    read_manifest,
+    select_cases,
+    select_shard,
+    validate_manifest,
+)
 from pdf_diff import (  # noqa: E402
     GrayscaleRaster,
     compare_pdfs,
@@ -43,15 +54,28 @@ class ManifestTests(unittest.TestCase):
         payload = read_manifest(ROOT / "corpus" / "famous-arxiv-non-cc0.json")
         smoke = select_cases(payload, "smoke", set())
         full = select_cases(payload, "full", set())
-        self.assertGreaterEqual(len(full), 7)
-        self.assertGreaterEqual(len(smoke), 3)
+        self.assertEqual(len(full), 100)
+        self.assertEqual(len(smoke), 10)
         self.assertLess(len(smoke), len(full))
+        self.assertEqual(
+            payload["coverage_contract"]["field_counts"],
+            {
+                field: sum(case["field"] == field for case in full)
+                for field in payload["coverage_contract"]["field_counts"]
+            },
+        )
+        self.assertGreaterEqual(len({case["field"] for case in full}), 14)
+        self.assertGreaterEqual(len({case["field"] for case in smoke}), 8)
         self.assertTrue(all(case["redistribution"] == "remote_only" for case in full))
 
     def test_repository_manifest_gates_render_mode_and_measured_fidelity(self) -> None:
         payload = read_manifest(ROOT / "corpus" / "famous-arxiv-non-cc0.json")
         cases = payload["cases"]
-        self.assertTrue(all("expected_render_mode" in case for case in cases))
+        calibrated = [case for case in cases if case["fidelity_profile"] == "calibrated"]
+        discovery = [case for case in cases if case["fidelity_profile"] == "discovery"]
+        self.assertGreaterEqual(len(calibrated), 7)
+        self.assertTrue(discovery)
+        self.assertTrue(all("expected_render_mode" in case for case in calibrated))
         self.assertTrue(
             all(
                 all(
@@ -63,13 +87,34 @@ class ManifestTests(unittest.TestCase):
                         "min_mean_page_ink_iou",
                     )
                 )
-                for case in cases
+                for case in calibrated
             )
         )
-        per_page_ungated = [
-            case["arxiv_id"] for case in cases if "min_page_ink_iou" not in case
-        ]
-        self.assertEqual(per_page_ungated, ["2005.14165"])
+        self.assertEqual(
+            [case["arxiv_id"] for case in calibrated if "min_page_ink_iou" not in case],
+            ["2005.14165"],
+        )
+
+    def test_full_corpus_partitions_into_ten_stable_equal_shards(self) -> None:
+        payload = read_manifest(ROOT / "corpus" / "famous-arxiv-non-cc0.json")
+        full = select_cases(payload, "full", set())
+        shards = [select_shard(full, index, 10) for index in range(10)]
+        self.assertTrue(all(len(shard) == 10 for shard in shards))
+        flattened = [case["arxiv_id"] for shard in shards for case in shard]
+        self.assertCountEqual(flattened, [case["arxiv_id"] for case in full])
+        self.assertEqual(
+            [case["arxiv_id"] for case in select_shard(full, 0, 10)],
+            [case["arxiv_id"] for case in full[::10]],
+        )
+
+    def test_sharding_rejects_invalid_or_empty_partition(self) -> None:
+        cases = [{"arxiv_id": "one"}, {"arxiv_id": "two"}]
+        with self.assertRaisesRegex(ManifestError, "shard_count"):
+            select_shard(cases, 0, 0)
+        with self.assertRaisesRegex(ManifestError, "shard_index"):
+            select_shard(cases, 2, 2)
+        with self.assertRaisesRegex(ManifestError, "contains no cases"):
+            select_shard(cases, 2, 3)
 
     def test_manifest_rejects_unpinned_or_redistributable_artifact(self) -> None:
         payload = json.loads(
@@ -78,6 +123,14 @@ class ManifestTests(unittest.TestCase):
         payload["cases"][0]["redistribution"] = "vendored"
         payload["cases"][0]["source_url"] = "https://arxiv.org/e-print/1706.03762"
         with self.assertRaises(ManifestError):
+            validate_manifest(payload)
+
+    def test_manifest_rejects_coverage_contract_drift(self) -> None:
+        payload = json.loads(
+            (ROOT / "corpus" / "famous-arxiv-non-cc0.json").read_text(encoding="utf-8")
+        )
+        payload["cases"].pop()
+        with self.assertRaisesRegex(ManifestError, "requires exactly 100 cases"):
             validate_manifest(payload)
 
     def test_renderer_benchmark_manifest_is_valid_and_cc0(self) -> None:
@@ -212,6 +265,9 @@ class SummaryTests(unittest.TestCase):
                         {
                             "arxiv_id": "1706.03762",
                             "title": "Attention Is All You Need",
+                            "field": "natural_language_processing",
+                            "primary_category": "cs.CL",
+                            "fidelity_profile": "calibrated",
                             "internal_text": "/private/article.txt",
                             "missing_token_sample": ["copyrighted", "sample"],
                             "render_mode": "semantic_layout",
@@ -241,6 +297,7 @@ class SummaryTests(unittest.TestCase):
             parsed = json.loads(summary)
             summary_case = parsed["cases"][0]
             self.assertEqual(summary_case["render_mode"], "semantic_layout")
+            self.assertEqual(summary_case["field"], "natural_language_processing")
             self.assertEqual(
                 summary_case["pdf_comparison"]["text"]["latexd_unique_token_coverage"],
                 0.7,
@@ -256,6 +313,58 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(
             unexpected_findings(case, {"metric_findings": ["timed_out"]}), {"timed_out"}
         )
+
+    def test_known_finding_baseline_uses_rarest_build_diagnostic(self) -> None:
+        diagnostics = {
+            "one": ["font", "package common.sty", "unique-one"],
+            "two": ["font", "package common.sty", "unique-two-longer"],
+        }
+        self.assertEqual(
+            choose_fingerprints(diagnostics),
+            {"one": "unique-one", "two": "unique-two-longer"},
+        )
+
+    def test_known_finding_fingerprint_removes_run_specific_values(self) -> None:
+        self.assertEqual(
+            stable_diagnostic_fingerprint(
+                "failed to read /tmp/.tmpAbCd/project/main.tex: invalid UTF-8"
+            ),
+            "main.tex: invalid UTF-8",
+        )
+        self.assertEqual(
+            stable_diagnostic_fingerprint(
+                "TeX expansion resource limit exceeded after 123 tokens with 456 pending items"
+            ),
+            "TeX expansion resource limit exceeded",
+        )
+
+    def test_known_finding_baseline_rejects_calibrated_regressions(self) -> None:
+        payload = json.loads(
+            (ROOT / "corpus" / "famous-arxiv-non-cc0.json").read_text(encoding="utf-8")
+        )
+        reports = {
+            case["arxiv_id"]: {"metric_findings": []} for case in payload["cases"]
+        }
+        calibrated = next(
+            case for case in payload["cases"] if case["fidelity_profile"] == "calibrated"
+        )
+        reports[calibrated["arxiv_id"]]["metric_findings"] = ["timed_out"]
+        with self.assertRaisesRegex(ValueError, "calibrated case has findings"):
+            apply_known_findings(payload, reports, {})
+
+    def test_known_finding_baseline_preserves_calibrated_contract(self) -> None:
+        payload = json.loads(
+            (ROOT / "corpus" / "famous-arxiv-non-cc0.json").read_text(encoding="utf-8")
+        )
+        calibrated = next(
+            case for case in payload["cases"] if case["fidelity_profile"] == "calibrated"
+        )
+        calibrated["allowed_findings"] = ["timed_out"]
+        reports = {
+            case["arxiv_id"]: {"metric_findings": []} for case in payload["cases"]
+        }
+        apply_known_findings(payload, reports, {})
+        self.assertEqual(calibrated["allowed_findings"], ["timed_out"])
 
     def test_render_mode_classification_uses_document_ir_blocks(self) -> None:
         fixtures = {

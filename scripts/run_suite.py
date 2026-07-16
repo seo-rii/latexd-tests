@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from manifest import read_manifest, select_cases
+from manifest import read_manifest, select_cases, select_shard
 from pdf_diff import compare_pdfs, evaluate_pdf_comparison
 
 
@@ -44,6 +44,9 @@ def write_summary(report: dict[str, object], output: Path) -> None:
                     "arxiv_id",
                     "version",
                     "title",
+                    "field",
+                    "primary_category",
+                    "fidelity_profile",
                     "license",
                     "oracle_page_count",
                     "internal_page_count",
@@ -61,7 +64,16 @@ def write_summary(report: dict[str, object], output: Path) -> None:
             }
         )
     output.write_text(
-        json.dumps({"schema_version": 1, "strict": report.get("strict"), "cases": summary_cases}, indent=2)
+        json.dumps(
+            {
+                "schema_version": 1,
+                "strict": report.get("strict"),
+                "shard_index": report.get("shard_index"),
+                "shard_count": report.get("shard_count"),
+                "cases": summary_cases,
+            },
+            indent=2,
+        )
         + "\n",
         encoding="utf-8",
     )
@@ -149,8 +161,10 @@ def main() -> None:
     parser.add_argument("--report-dir", type=Path, default=DEFAULT_REPORTS)
     parser.add_argument("--tier", choices=("smoke", "full"), default="smoke")
     parser.add_argument("--case", action="append", default=[])
+    parser.add_argument("--shard-index", type=int, default=0)
+    parser.add_argument("--shard-count", type=int, default=1)
     parser.add_argument("--no-fetch", action="store_true")
-    parser.add_argument("--case-timeout", type=int, default=120)
+    parser.add_argument("--case-timeout", type=int, default=300)
     parser.add_argument("--memory-limit-mib", type=int, default=3072)
     parser.add_argument(
         "--raster-dpi",
@@ -172,6 +186,7 @@ def main() -> None:
 
     payload = read_manifest(args.manifest)
     selected = select_cases(payload, args.tier, set(args.case))
+    selected = select_shard(selected, args.shard_index, args.shard_count)
     args.report_dir.mkdir(parents=True, exist_ok=True)
     if not args.no_fetch:
         command = [
@@ -183,6 +198,10 @@ def main() -> None:
             str(args.corpus),
             "--tier",
             args.tier,
+            "--shard-index",
+            str(args.shard_index),
+            "--shard-count",
+            str(args.shard_count),
         ]
         for arxiv_id in args.case:
             command.extend(("--case", arxiv_id))
@@ -328,12 +347,20 @@ def main() -> None:
                         f"mean_ink_iou={raster['mean_ink_iou']:.3f} "
                         f"min_ink_iou={raster['min_ink_iou']:.3f}"
                     )
+        for metadata_field in ("field", "primary_category", "fidelity_profile"):
+            if metadata_field in case:
+                case_report[metadata_field] = case[metadata_field]
         reports.append(case_report)
         unexpected = unexpected_findings(case, case_report)
         if unexpected:
             failures.append(f"{arxiv_id}: {', '.join(sorted(unexpected))}")
 
-    report = {"strict": False, "cases": reports}
+    report = {
+        "strict": False,
+        "shard_index": args.shard_index,
+        "shard_count": args.shard_count,
+        "cases": reports,
+    }
     summary = args.report_dir / "summary.json"
     write_summary(report, summary)
     print(f"wrote metrics-only summary to {summary}")
