@@ -80,13 +80,14 @@ run at 36 DPI produced:
 | GPT-3 | semantic | 58/75 | 0.945 | 0.950 | 0.900 | 0.163 | 0.000 |
 
 Every case gates the expected render mode, both directional text coverages,
-Jaccard, mean all-page IoU, and page-count delta. Six cases also gate minimum
-per-page IoU. GPT-3 deliberately omits only that minimum: cumulative pagination
-drift makes one same-index page nearly disjoint, so a nonzero floor would be
-noise rather than a stable quality contract. Its per-page values remain in the
-artifact, while its mean IoU and 35-page delta limit still fail gross visual or
-pagination regressions. Adam's high passthrough scores are kept separate from
-semantic-layout evidence by its required render mode.
+Jaccard, mean all-page IoU, and page-count delta. Five cases also gate minimum
+per-page IoU. CLIP and GPT-3 omit that minimum: cumulative pagination drift can
+make one same-index page nearly disjoint, so a nonzero floor is not a stable
+cross-run quality contract. In particular, CLIP's minimum was `0.012` locally
+but `0.002` on GitHub Actions while its mean IoU remained `0.201`. Per-page
+values remain in the artifact, while mean IoU and page-count limits still fail
+gross visual or pagination regressions. Adam's high passthrough scores are kept
+separate from semantic-layout evidence by its required render mode.
 
 Thresholds include headroom below these observations for toolchain and raster
 variation. Raising them requires a fresh full-suite calibration; lowering or

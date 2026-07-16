@@ -92,7 +92,7 @@ class ManifestTests(unittest.TestCase):
         )
         self.assertEqual(
             [case["arxiv_id"] for case in calibrated if "min_page_ink_iou" not in case],
-            ["2005.14165"],
+            ["2103.00020", "2005.14165"],
         )
 
     def test_full_corpus_partitions_into_ten_stable_equal_shards(self) -> None:

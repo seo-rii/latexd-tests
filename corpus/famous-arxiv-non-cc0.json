@@ -472,7 +472,6 @@
       "min_pdflatex_unique_token_coverage": 0.89,
       "min_latexd_unique_token_coverage": 0.93,
       "min_unique_token_jaccard": 0.86,
-      "min_page_ink_iou": 0.01,
       "min_mean_page_ink_iou": 0.13,
       "field": "computer_vision",
       "primary_category": "cs.CV",
