@@ -126,8 +126,8 @@
       "min_pdflatex_unique_token_coverage": 0.6,
       "min_latexd_unique_token_coverage": 0.6,
       "min_unique_token_jaccard": 0.45,
-      "min_page_ink_iou": 0.08,
-      "min_mean_page_ink_iou": 0.08
+      "min_page_ink_iou": 0.9,
+      "min_mean_page_ink_iou": 0.9
     },
     {
       "id": "table-rules",

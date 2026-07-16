@@ -81,6 +81,16 @@ class ComponentManifestTests(unittest.TestCase):
             self.assertGreaterEqual(case["min_page_ink_iou"], 0.035, case["id"])
             self.assertGreaterEqual(case["min_mean_page_ink_iou"], 0.035, case["id"])
 
+    def test_display_math_pins_high_fidelity_raster_floor(self) -> None:
+        payload = read_component_manifest(
+            ROOT / "fixtures" / "components" / "manifest.json"
+        )
+        display_math = next(
+            case for case in payload["cases"] if case["id"] == "display-math"
+        )
+        self.assertGreaterEqual(display_math["min_page_ink_iou"], 0.9)
+        self.assertGreaterEqual(display_math["min_mean_page_ink_iou"], 0.9)
+
 
 class ComponentLayerTests(unittest.TestCase):
     def test_layer_observation_reads_each_stable_render_boundary(self) -> None:
