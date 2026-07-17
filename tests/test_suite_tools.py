@@ -68,6 +68,22 @@ class ManifestTests(unittest.TestCase):
         self.assertGreaterEqual(len({case["field"] for case in smoke}), 8)
         self.assertTrue(all(case["redistribution"] == "remote_only" for case in full))
 
+    def test_repository_manifest_has_no_execution_failure_baselines(self) -> None:
+        payload = read_manifest(ROOT / "corpus" / "famous-arxiv-non-cc0.json")
+        forbidden_findings = {
+            "build_failed",
+            "process_failed",
+            "resource_exhausted",
+            "timed_out",
+        }
+
+        for case in payload["cases"]:
+            with self.subTest(arxiv_id=case["arxiv_id"]):
+                self.assertTrue(
+                    forbidden_findings.isdisjoint(case.get("allowed_findings", []))
+                )
+                self.assertNotIn("allowed_build_failure_diagnostics", case)
+
     def test_repository_manifest_gates_render_mode_and_measured_fidelity(self) -> None:
         payload = read_manifest(ROOT / "corpus" / "famous-arxiv-non-cc0.json")
         cases = payload["cases"]
