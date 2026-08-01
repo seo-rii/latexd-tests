@@ -62,10 +62,12 @@ jobs:
         with:
           workspaces: latexd
 
-      - name: Install Poppler oracles
+      - name: Install PDF and font oracles
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y poppler-utils
+          sudo apt-get install -y poppler-utils texlive-fonts-recommended
+          test -n "$(kpsewhich cmr10.tfm)"
+          test -n "$(kpsewhich cmr10.pfb)"
 
       - name: Validate harness
         run: |
