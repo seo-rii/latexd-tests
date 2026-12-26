@@ -41,6 +41,10 @@ or destination name.
 
 The runner also calls Poppler's `pdfinfo -dests` on the exported latexd PDF.
 Each expected label must resolve exactly once and point to its declared page.
+The exported XYZ position must match the source-validated display point, even
+when labels share a page. The report records this point in PDF coordinates
+as `(x, height_pt - y)`. The runner allows 0.501 pt per axis for Poppler's
+whole-point rounding and floating-point subtraction at half-point boundaries.
 The heading must appear on that page in both PDFs according to `pdftotext`,
 which catches swapped headings even when the document-wide tokens match.
 These checks cover `render-ir` provenance and PDF export. Stateful edits and

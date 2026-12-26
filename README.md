@@ -91,8 +91,8 @@ python3 scripts/run_component_suite.py \
 
 Each case checks the RenderEvent stream, Document IR, PageDisplayList, extracted
 PDF text, page count, and every rasterized page. Navigation cases also verify
-display page identities, the target page of each expected PDF destination,
-and the corresponding heading on that page in both PDFs. Reports include both
+display page identities, the page and XYZ coordinates of each expected latexd
+PDF destination, and the corresponding heading on that page in both PDFs. Reports include both
 PDFs and color-coded PNG diffs to help diagnose syntax-level regressions. See
 [`docs/component-diff.md`](./docs/component-diff.md) for the artifact layout,
 threshold policy, and fixture contribution rules.

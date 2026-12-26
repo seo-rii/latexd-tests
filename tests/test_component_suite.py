@@ -178,6 +178,13 @@ class ComponentLayerTests(unittest.TestCase):
             b'   1 [ XYZ   75  623 null      ] "sec:north"\n'
             b'   2 [ XYZ   75  623 null      ] "sec:south"\n'
         )
+        observed = {
+            "page_ids": ["one", "two"],
+            "destination_points": [
+                {"page": 1, "file": "main.tex", "label": "sec:north", "pdf_x": 75, "pdf_y": 623},
+                {"page": 2, "file": "child.tex", "label": "sec:south", "pdf_x": 75, "pdf_y": 623},
+            ],
+        }
 
         def findings(
             names: bytes = destinations, latexd: bytes = titles, pdflatex: bytes = titles
@@ -189,9 +196,7 @@ class ComponentLayerTests(unittest.TestCase):
                 return {"a.pdf": latexd, "b.pdf": pdflatex}[command[-2]]
 
             with patch("run_component_suite.run_pdf_tool", side_effect=poppler):
-                return evaluate_pdf_navigation(
-                    case, {"page_ids": ["one", "two"]}, Path("a.pdf"), Path("b.pdf"), 2
-                )
+                return evaluate_pdf_navigation(case, observed, Path("a.pdf"), Path("b.pdf"), 2)
 
         self.assertEqual(findings(), [])
         self.assertEqual(
@@ -219,6 +224,56 @@ class ComponentLayerTests(unittest.TestCase):
                         f"pdf_heading_mismatch:{renderer}:2:South Harbor",
                     ],
                 )
+
+    def test_pdf_navigation_checks_xyz_for_labels_sharing_a_page(self) -> None:
+        case = {
+            "expected_source_anchors": [
+                {"page": 1, "file": "main.tex", "text": "Map", "label": "sec:map"},
+                {"page": 1, "file": "child.tex", "text": "Bend", "label": "sec:bend"},
+            ]
+        }
+        page = {"page_id": "one", "width_pt": 612, "height_pt": 792, "ops": [], "source_spans": []}
+        sources = {}
+        for anchor, y in zip(case["expected_source_anchors"], (72.5, 144.2)):
+            name, label = anchor["file"], anchor["label"]
+            sources[name] = label.encode()
+            span = {"path": name, "start_utf8": 0, "end_utf8": len(label)}
+            page["source_spans"].append(span)
+            page["ops"].append({
+                "kind": "named_destination", "name": label, "point": {"x": 72.25, "y": y},
+                "source": {"primary": {"kind": "file", **span}},
+            })
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            (output / "events.json").write_text('{"events":[]}')
+            (output / "document-ir.json").write_text('{"blocks":[]}')
+            (output / "page-display-list.json").write_text(json.dumps([page]))
+            observed = observed_render_layers(output, sources=sources)
+        self.assertEqual(observed["destination_points"][0], {
+            "page": 1, "file": "main.tex", "label": "sec:map", "pdf_x": 72.25, "pdf_y": 719.5,
+        })
+
+        def findings(first="XYZ 72 720 null", second="XYZ 72 648 null"):
+            listing = f'1 [ {first} ] "sec:map"\n1 [ {second} ] "sec:bend"\n'.encode()
+            with patch("run_component_suite.run_pdf_tool", side_effect=[listing, b"Map Bend", b"Map Bend"]):
+                return evaluate_pdf_navigation(case, observed, Path("a.pdf"), Path("b.pdf"), 1)
+
+        self.assertEqual(findings(), [])
+        self.assertEqual(findings("XYZ 72.25 719.5 null"), [])
+        self.assertEqual(
+            findings("XYZ 72 648 null", "XYZ 72 720 null"),
+            [
+                "pdf_destination_xyz_mismatch:1:sec:map:expected=(72.250,719.500):actual=[XYZ 72 648 null]",
+                "pdf_destination_xyz_mismatch:1:sec:bend:expected=(72.250,647.800):actual=[XYZ 72 720 null]",
+            ],
+        )
+        for spec in ("XYZ 73 720 null", "XYZ 72 -500 null", "XYZ null 720 null", "XYZ 72 null null", "Fit"):
+            with self.subTest(spec=spec):
+                self.assertEqual(findings(spec), [
+                    f"pdf_destination_xyz_mismatch:1:sec:map:expected=(72.250,719.500):actual=[{spec}]"
+                ])
+        observed["destination_points"].pop()
+        self.assertEqual(findings(), ["display_destination_point_mismatch:1:sec:bend"])
 
     def test_page_break_kind_order_and_multiplicity_must_survive_both_layers(self) -> None:
         expected = ["new_page", "clear_page", "new_page"]

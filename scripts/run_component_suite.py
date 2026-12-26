@@ -23,9 +23,14 @@ from pdf_diff import REQUIRED_PDF_TOOLS, compare_pdfs, evaluate_pdf_comparison, 
 
 DEFAULT_MANIFEST = ROOT / "fixtures" / "components" / "manifest.json"
 DEFAULT_REPORTS = ROOT / "component-artifacts"
+# pdfinfo rounds XYZ coordinates to whole points. Allow for f32 subtraction
+# when flipping the display list's vertical axis at a half-point boundary.
+DESTINATION_TOLERANCE_PT = 0.501
 
 
-def source_anchors(pages: list[dict], sources: dict[str, bytes]) -> list[dict]:
+def source_anchors(
+    pages: list[dict], sources: dict[str, bytes], *, destination_points: list[dict] | None = None
+) -> list[dict]:
     """Collect navigable display operations using only declared fixture bytes."""
     anchors = []
     for number, page in enumerate(pages, 1):
@@ -60,7 +65,12 @@ def source_anchors(pages: list[dict], sources: dict[str, bytes]) -> list[dict]:
                 and sources[name][start:end] == value.encode("utf-8")
                 and span in page.get("source_spans", [])
             ):
-                anchors.append({"page": number, "file": name, field: value})
+                anchor = {"page": number, "file": name, field: value}
+                anchors.append(anchor)
+                if field == "label" and destination_points is not None:
+                    destination_points.append(
+                        {**anchor, "pdf_x": point["x"], "pdf_y": page["height_pt"] - point["y"]}
+                    )
     return anchors
 
 
@@ -116,7 +126,10 @@ def observed_render_layers(
         observed["ir_page_breaks"] = [
             block.get("break_kind") for block in blocks if block["kind"] == "page_break"
         ]
-        observed["source_anchors"] = source_anchors(display_lists, sources)
+        observed["destination_points"] = []
+        observed["source_anchors"] = source_anchors(
+            display_lists, sources, destination_points=observed["destination_points"]
+        )
     return observed
 
 
@@ -163,10 +176,25 @@ def evaluate_render_layers(
     return findings
 
 
+def matches_pdf_destination(spec: str, point: dict) -> bool:
+    fields = spec.split()
+    if len(fields) != 4 or fields[0] != "XYZ":
+        return False
+    try:
+        x, y = float(fields[1]), float(fields[2])
+    except ValueError:
+        return False
+    return (
+        x >= 0 and y >= 0
+        and abs(x - point["pdf_x"]) <= DESTINATION_TOLERANCE_PT
+        and abs(y - point["pdf_y"]) <= DESTINATION_TOLERANCE_PT
+    )
+
+
 def evaluate_pdf_navigation(
     case: dict, observed: dict, latexd_pdf: Path, pdflatex_pdf: Path, latexd_pages: int
 ) -> list[str]:
-    """Check the exported page assignment independently of the display list."""
+    """Verify the declared pages and compare exported XYZ positions to display points."""
     findings = []
     if len(observed["page_ids"]) != latexd_pages:
         findings.append("display_pdf_page_count_mismatch")
@@ -175,16 +203,32 @@ def evaluate_pdf_navigation(
         return findings
 
     # pdfinfo prints one destination per line, e.g. 2 [ XYZ 75 623 null ] "sec:south".
-    destinations: dict[str, list[int]] = {}
+    destinations: dict[str, list[tuple[int, str]]] = {}
     listing = run_pdf_tool(["pdfinfo", "-dests", str(latexd_pdf)]).decode("utf-8")
     for line in listing.splitlines():
-        match = re.fullmatch(r'\s*(\d+)\s+\[[^\]]+\]\s+"(.+)"\s*', line)
+        match = re.fullmatch(r'\s*(\d+)\s+\[([^\]]+)\]\s+"(.+)"\s*', line)
         if match:
-            destinations.setdefault(match[2], []).append(int(match[1]))
+            destinations.setdefault(match[3], []).append((int(match[1]), match[2].strip()))
     for anchor in anchors:
         page, label = anchor["page"], anchor["label"]
-        if destinations.get(label) != [page]:
+        targets = destinations.get(label, [])
+        if len(targets) != 1 or targets[0][0] != page:
             findings.append(f"pdf_destination_mismatch:{page}:{label}")
+            continue
+        points = [
+            point for point in observed["destination_points"]
+            if point["label"] == label and point["page"] == page and point["file"] == anchor["file"]
+        ]
+        if len(points) != 1:
+            findings.append(f"display_destination_point_mismatch:{page}:{label}")
+            continue
+        spec = targets[0][1]
+        point = points[0]
+        if not matches_pdf_destination(spec, point):
+            findings.append(
+                f"pdf_destination_xyz_mismatch:{page}:{label}:"
+                f"expected=({point['pdf_x']:.3f},{point['pdf_y']:.3f}):actual=[{spec}]"
+            )
 
     # Global token overlap cannot detect headings exchanged between pages.
     for renderer, pdf in (("latexd", latexd_pdf), ("pdflatex", pdflatex_pdf)):
