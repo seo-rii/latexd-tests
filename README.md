@@ -59,8 +59,10 @@ python3 scripts/run_suite.py \
 Downloads default to
 `~/.cache/latexd-tests/corpus`; override this with `--corpus`. The harness
 checks SHA-256 before extracting anything and never uploads paper artifacts.
-Each paper runs in a separate process with time and memory limits. The manifest
-requires every case without a reviewed `allowed_findings` entry to build and
+Each paper runs in a separate process with a wall-clock timeout. Linux and
+other hosts with POSIX resource limits also apply an address-space cap.
+On Windows the timeout uses `taskkill /T` to include the Cargo test child.
+The manifest requires every case without a reviewed `allowed_findings` entry to build and
 pass its text, page-count, raster, and resource checks. Discovery cases may pin
 a current limitation by finding class and, for build failures, a stable
 diagnostic fingerprint. This is a regression baseline rather than a claim that

@@ -8,6 +8,7 @@ import signal
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from manifest import read_manifest, select_cases, select_shard
@@ -139,9 +140,30 @@ def evaluate_case_fidelity(
     return result
 
 
+def read_oracle_case(path: Path, case: dict[str, object]) -> dict[str, object]:
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("no fresh oracle report")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    cases = payload.get("cases") if isinstance(payload, dict) else None
+    if not isinstance(cases, list) or len(cases) != 1 or not isinstance(cases[0], dict):
+        raise ValueError("oracle report must contain exactly one case object")
+    report = cases[0]
+    for key in ("arxiv_id", "version"):
+        if report.get(key) != case[key]:
+            raise ValueError(f"oracle report does not match the selected {key}")
+    findings = report.get("metric_findings")
+    if not isinstance(findings, list) or any(not isinstance(item, str) for item in findings):
+        raise ValueError("oracle metric_findings must be an array of strings")
+    diagnostics = report.get("internal_diagnostics", [])
+    if not isinstance(diagnostics, list) or any(not isinstance(item, str) for item in diagnostics):
+        raise ValueError("oracle internal_diagnostics must be an array of strings")
+    return report
+
+
 def unexpected_findings(case: dict[str, object], report: dict[str, object]) -> set[str]:
     actual = set(report.get("metric_findings", []))
     allowed = set(case.get("allowed_findings", []))
+    allowed.discard("process_failed")
     unexpected = actual - allowed
     if "build_failed" in actual and "build_failed" in allowed:
         diagnostics = "\n".join(str(item) for item in report.get("internal_diagnostics", []))
@@ -151,6 +173,31 @@ def unexpected_findings(case: dict[str, object], report: dict[str, object]) -> s
         ):
             unexpected.add("build_failure_fingerprint_changed")
     return unexpected
+
+
+def stop_case(process: subprocess.Popen[bytes]) -> int:
+    """Stop this case's Cargo process and its test children after a timeout."""
+    if process.poll() is not None:
+        return process.returncode
+    if sys.platform == "win32":
+        # Cargo starts the actual oracle as a child. Killing Cargo alone leaks it.
+        tool = Path(os.environ["SystemRoot"]) / "System32" / "taskkill.exe"
+        try:
+            subprocess.run(
+                [str(tool), "/PID", str(process.pid), "/T", "/F"],
+                check=True,
+                timeout=10,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.SubprocessError):
+            process.kill()
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass  # Exited between poll and killpg.
+    return process.wait()
 
 
 def main() -> None:
@@ -174,6 +221,8 @@ def main() -> None:
     )
     parser.add_argument("--report-only", action="store_true")
     args = parser.parse_args()
+    if args.case_timeout <= 0 or args.memory_limit_mib <= 0:
+        parser.error("--case-timeout and --memory-limit-mib must be positive")
     if args.raster_dpi <= 0:
         parser.error("--raster-dpi must be positive")
 
@@ -234,14 +283,12 @@ def main() -> None:
         case_manifest.write_text(
             json.dumps({**payload, "cases": [case]}, indent=2) + "\n", encoding="utf-8"
         )
-        report_name = "report.json"
         environment = os.environ.copy()
         environment.update(
             {
                 "LATEXD_ARXIV_ORACLE_CORPUS": str(args.corpus.resolve()),
                 "LATEXD_ARXIV_ORACLE_MANIFEST": str(case_manifest.resolve()),
                 "LATEXD_ARXIV_ORACLE_REPORT_DIR": str(case_dir.resolve()),
-                "LATEXD_ARXIV_ORACLE_REPORT_FILE": report_name,
             }
         )
         environment.pop("LATEXD_ARXIV_ORACLE_STRICT", None)
@@ -270,7 +317,16 @@ def main() -> None:
         print(f"running isolated oracle case {arxiv_id}", flush=True)
         log_path = case_dir / "process.log"
         synthetic_finding: str | None = None
-        with log_path.open("wb") as log:
+        # Cargo can succeed when --exact matches zero tests. Only accept a report
+        # written into this invocation's empty directory, never a prior report.json.
+        with (
+            tempfile.TemporaryDirectory(prefix=".oracle-", dir=case_dir) as staging,
+            log_path.open("wb") as log,
+        ):
+            report_path = Path(staging) / "candidate.json"
+            environment["LATEXD_ARXIV_ORACLE_REPORT_FILE"] = (
+                f"{report_path.parent.name}/{report_path.name}"
+            )
             process = subprocess.Popen(
                 command,
                 cwd=latexd,
@@ -283,21 +339,27 @@ def main() -> None:
             try:
                 return_code = process.wait(timeout=args.case_timeout)
             except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
-                return_code = -signal.SIGKILL
+                return_code = stop_case(process)
                 synthetic_finding = "timed_out"
+            if return_code == 0 and synthetic_finding is None:
+                try:
+                    case_report = read_oracle_case(report_path, case)
+                    report_path.replace(case_dir / "report.json")
+                except (OSError, ValueError, RecursionError) as error:
+                    print(f"{arxiv_id} oracle report rejected: {error}")
+                    synthetic_finding = "process_failed"
         with log_path.open("rb") as log:
             if log_path.stat().st_size > MAX_PRINTED_LOG_BYTES:
                 log.seek(-MAX_PRINTED_LOG_BYTES, os.SEEK_END)
             process_log = log.read().decode("utf-8", errors="replace")
         if process_log:
             print(process_log, end="" if process_log.endswith("\n") else "\n")
-        if synthetic_finding is None and return_code != 0 and "memory allocation of" in process_log:
-            synthetic_finding = "resource_exhausted"
-        report_path = case_dir / report_name
+        if synthetic_finding is None and return_code != 0:
+            synthetic_finding = (
+                "resource_exhausted" if "memory allocation of" in process_log else "process_failed"
+            )
         if synthetic_finding is not None:
-            case_report: dict[str, object] = {
+            case_report = {
                 "arxiv_id": arxiv_id,
                 "version": case["version"],
                 "title": case["title"],
@@ -305,25 +367,8 @@ def main() -> None:
                 "metric_findings": [synthetic_finding],
                 "internal_diagnostics": [],
             }
-        elif return_code != 0 or not report_path.is_file():
-            case_report = {
-                "arxiv_id": arxiv_id,
-                "version": case["version"],
-                "title": case["title"],
-                "license": case["license"],
-                "metric_findings": ["process_failed"],
-                "internal_diagnostics": [],
-            }
         else:
-            raw_report = json.loads(report_path.read_text(encoding="utf-8"))
-            report_cases = raw_report.get("cases")
-            if not isinstance(report_cases, list) or len(report_cases) != 1:
-                raise SystemExit(f"oracle report for {arxiv_id} must contain exactly one case")
-            case_report = report_cases[0]
-            if not isinstance(case_report, dict):
-                raise SystemExit(f"oracle report for {arxiv_id} case must be an object")
-            case_findings = set(case_report.get("metric_findings", []))
-            if "build_failed" not in case_findings:
+            if "build_failed" not in case_report["metric_findings"]:
                 try:
                     case_report = evaluate_case_fidelity(
                         case, case_report, raster_dpi=args.raster_dpi

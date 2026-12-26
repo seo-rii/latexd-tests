@@ -18,6 +18,7 @@ from audit_repository import audit_repository  # noqa: E402
 from baseline_known_findings import (  # noqa: E402
     apply_known_findings,
     choose_fingerprints,
+    load_report_cases,
     stable_diagnostic_fingerprint,
 )
 from fetch_corpus import safe_extract, sha256  # noqa: E402
@@ -45,6 +46,7 @@ from run_renderer_benchmark import (  # noqa: E402
 from run_suite import (  # noqa: E402
     classify_render_mode,
     evaluate_case_fidelity,
+    main as run_suite,
     unexpected_findings,
     write_summary,
 )
@@ -269,6 +271,81 @@ class ExtractionTests(unittest.TestCase):
                 output.addfile(member)
             with self.assertRaisesRegex(ValueError, "unsupported archive member type"):
                 safe_extract(archive, root / "source", "main.tex", False)
+
+
+class OracleReportTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        (self.root / "Cargo.toml").touch()
+        self.case = {"arxiv_id": "1406.2661", "version": "v1", "metric_findings": []}
+        self.report = self.root / "raw" / self.case["arxiv_id"] / "report.json"
+        self.report.parent.mkdir(parents=True)
+        self.previous = json.dumps({"cases": [self.case]}).encode()
+        self.report.write_bytes(self.previous)
+
+    def invoke(self, payload: bytes | None, *, return_code: int = 0) -> None:
+        argv = [
+            "run_suite.py", "--latexd", str(self.root), "--report-dir", str(self.root),
+            "--no-fetch", "--case", self.case["arxiv_id"],
+        ]
+        with (
+            patch.object(sys, "argv", argv),
+            patch("run_suite.shutil.which", return_value="poppler"),
+            patch("run_suite.subprocess.run"),
+            patch("run_suite.subprocess.Popen") as start,
+            patch("run_suite.evaluate_case_fidelity", side_effect=AssertionError("unexpected PDF read")),
+            patch("builtins.print"),
+        ):
+            def finish(timeout):
+                env = start.call_args.kwargs["env"]
+                path = Path(env["LATEXD_ARXIV_ORACLE_REPORT_DIR"]) / env["LATEXD_ARXIV_ORACLE_REPORT_FILE"]
+                self.assertFalse(path.exists())
+                if payload is not None:
+                    path.write_bytes(payload)
+                return return_code
+
+            start.return_value.wait.side_effect = finish
+            run_suite()
+
+    def test_zero_tests_or_invalid_report_cannot_pass_using_previous_success(self) -> None:
+        case = self.case
+        identity = {"arxiv_id": case["arxiv_id"], "version": case["version"]}
+        invalid = [
+            None, b"{", b"\xff", b"[]", b"{}", b'{"cases":[]}', b'{"cases":[null]}',
+            json.dumps({"cases": [case, case]}).encode(),
+        ]
+        for entry in (
+            {**case, "arxiv_id": "1706.03762"}, {**case, "version": "v2"},
+            identity, {**case, "metric_findings": "build_failed"},
+            {**case, "metric_findings": [None]}, {**case, "internal_diagnostics": {}},
+        ):
+            invalid.append(json.dumps({"cases": [entry]}).encode())
+        for payload in invalid:
+            with self.subTest(payload=payload):
+                with self.assertRaisesRegex(SystemExit, "1406.2661: process_failed"):
+                    self.invoke(payload)
+                summaries, _ = load_report_cases(self.root)
+                self.assertEqual(summaries[case["arxiv_id"]]["metric_findings"], ["process_failed"])
+                self.assertEqual(self.report.read_bytes(), self.previous)
+        self.assertEqual(
+            unexpected_findings({"allowed_findings": ["process_failed"]}, summaries[case["arxiv_id"]]),
+            {"process_failed"},
+        )
+
+    def test_only_successful_invocation_publishes_matching_raw_diagnostics(self) -> None:
+        failure = {**self.case, "metric_findings": ["build_failed"], "internal_diagnostics": ["missing.sty"]}
+        fresh = json.dumps({"cases": [failure]}).encode()
+        with self.assertRaisesRegex(SystemExit, "1406.2661: process_failed"):
+            self.invoke(fresh, return_code=1)
+        self.assertEqual(self.report.read_bytes(), self.previous)
+        with self.assertRaisesRegex(SystemExit, "1406.2661: build_failed"):
+            self.invoke(fresh)
+        self.assertEqual(self.report.read_bytes(), fresh)
+        self.assertEqual(list(self.root.rglob("report.json")), [self.report])
+        _, diagnostics = load_report_cases(self.root)
+        self.assertEqual(diagnostics, {"1406.2661": ["missing.sty"]})
 
 
 class SummaryTests(unittest.TestCase):

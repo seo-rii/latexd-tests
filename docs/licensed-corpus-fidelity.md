@@ -6,6 +6,13 @@ compares that PDF with the pinned official arXiv PDF and records the render path
 that produced it. Generated PDFs, extracted text, rasters, and IR remain local;
 the uploaded summary contains numeric metrics only.
 
+Each oracle invocation writes its report into a fresh directory. After a
+successful exit the runner requires exactly one case matching the selected
+arXiv ID and version, with a list of string findings. Only a validated report
+replaces `raw/<arxiv_id>/report.json`. A zero-test run or a missing, malformed,
+or mismatched report records `process_failed` in the current summary, even if
+an earlier raw report still exists. This finding cannot be baselined.
+
 ## Text metrics
 
 Poppler extracts UTF-8 text from both PDFs. The harness applies Unicode NFKC,
