@@ -77,10 +77,10 @@ signatures, and files larger than 1 MiB.
 
 ## Component PDF diff
 
-The repository also vendors 17 small, MIT-licensed fixtures for isolated text,
+The repository also vendors 19 small, MIT-licensed cases for isolated text,
 front matter, headings, formatting, lists, math, tables, citations, references,
-links, columns, page and line breaks, and minipages. Unlike the downloaded paper
-corpus, these owned fixtures may be retained with their complete render output:
+links, columns, page and line breaks, source navigation, and minipages. These
+owned fixtures may be retained with their complete render output:
 
 ```bash
 python3 scripts/validate_component_manifest.py
@@ -90,9 +90,10 @@ python3 scripts/run_component_suite.py \
 ```
 
 Each case checks the RenderEvent stream, Document IR, PageDisplayList, extracted
-PDF text, page count, and every rasterized page. Reports include both PDFs and
-color-coded PNG diffs, which makes syntax-level regressions substantially easier
-to diagnose than a whole-paper score. See
+PDF text, page count, and every rasterized page. Navigation cases also verify
+display page identities, the target page of each expected PDF destination,
+and the corresponding heading on that page in both PDFs. Reports include both
+PDFs and color-coded PNG diffs to help diagnose syntax-level regressions. See
 [`docs/component-diff.md`](./docs/component-diff.md) for the artifact layout,
 threshold policy, and fixture contribution rules.
 

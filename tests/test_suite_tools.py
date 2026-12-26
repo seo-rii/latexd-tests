@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -499,44 +500,37 @@ class RendererBenchmarkTests(unittest.TestCase):
             source = root / "source"
             source.mkdir()
             (source / "main.tex").write_text("\\documentclass{article}\n", encoding="utf-8")
-            latexd = root / "latexd"
-            latexd.write_text(
-                """#!/usr/bin/env python3
-import pathlib
-import sys
-if "--version" in sys.argv:
-    print("latexd fake")
-    raise SystemExit(0)
-output = pathlib.Path(sys.argv[sys.argv.index("--output-dir") + 1])
-output.mkdir(parents=True, exist_ok=True)
-(output / "display-list.pdf").write_bytes(b"%PDF-1.4\\n")
-""",
-                encoding="utf-8",
-            )
-            pdflatex = root / "pdflatex"
-            pdflatex.write_text(
-                """#!/usr/bin/env python3
-import pathlib
-import sys
-if "--version" in sys.argv:
-    print("pdfTeX fake")
-    raise SystemExit(0)
-output = pathlib.Path(sys.argv[sys.argv.index("-output-directory") + 1])
-output.mkdir(parents=True, exist_ok=True)
-(output / "main.pdf").write_bytes(b"%PDF-1.4\\n")
-""",
-                encoding="utf-8",
-            )
-            latexd.chmod(0o755)
-            pdflatex.chmod(0o755)
-            for renderer, binary in (("latexd", latexd), ("pdflatex", pdflatex)):
-                copy = root / f"{renderer}-captured.pdf"
-                elapsed_ms, pdf_bytes = run_cold_renderer(
-                    renderer, binary, source, "main.tex", "test-case", 10, copy
-                )
-                self.assertGreater(elapsed_ms, 0)
-                self.assertEqual(pdf_bytes, 9)
-                self.assertEqual(copy.read_bytes(), b"%PDF-1.4\n")
+            # Run real child processes without relying on POSIX shebang execution.
+            run = subprocess.run
+
+            def run_python(command, **kwargs):
+                return run([sys.executable, *command], **kwargs)
+
+            for renderer, flag, filename in (
+                ("latexd", "--output-dir", "display-list.pdf"),
+                ("pdflatex", "-output-directory", "main.pdf"),
+            ):
+                with (
+                    self.subTest(renderer=renderer),
+                    patch("run_renderer_benchmark.subprocess.run", side_effect=run_python),
+                ):
+                    binary = root / f"{renderer}.py"
+                    binary.write_text(
+                        "import pathlib, sys\n"
+                        f"output = pathlib.Path(sys.argv[sys.argv.index({flag!r}) + 1])\n"
+                        f"(output / {filename!r}).write_bytes(b'%PDF-1.4\\n')\n",
+                        encoding="utf-8",
+                    )
+                    copy = root / f"{renderer}-captured.pdf"
+                    elapsed_ms, pdf_bytes = run_cold_renderer(
+                        renderer, binary, source, "main.tex", "test-case", 10, copy
+                    )
+                    self.assertGreater(elapsed_ms, 0)
+                    self.assertEqual(pdf_bytes, 9)
+                    self.assertEqual(copy.read_bytes(), b"%PDF-1.4\n")
+                    binary.write_text("pass\n", encoding="utf-8")
+                    with self.assertRaisesRegex(RuntimeError, "did not produce a PDF"):
+                        run_cold_renderer(renderer, binary, source, "main.tex", "test-case", 10)
 
     def test_benchmark_artifact_contains_metrics_but_not_local_paths_or_text(self) -> None:
         report = {

@@ -21,6 +21,7 @@ from component_manifest import (  # noqa: E402
 )
 from pdf_diff import GrayscaleRaster, compare_pdfs  # noqa: E402
 from run_component_suite import (  # noqa: E402
+    evaluate_pdf_navigation,
     evaluate_render_layers,
     observed_render_layers,
     resolve_named_executable,
@@ -141,6 +142,84 @@ class ComponentManifestTests(unittest.TestCase):
 
 
 class ComponentLayerTests(unittest.TestCase):
+    def test_navigation_requires_distinct_display_page_ids_and_pdf_page_parity(self) -> None:
+        case = {"expected_page_breaks": ["new_page"]}
+        observed = {
+            "event_kinds": [],
+            "ir_block_kinds": [],
+            "draw_ops": [],
+            "event_page_breaks": ["new_page"],
+            "ir_page_breaks": ["new_page"],
+            "page_ids": ["first", "second"],
+        }
+        self.assertEqual(evaluate_render_layers(case, observed), [])
+        for ids in (["first", "first"], ["first", ""], [None, "second"], []):
+            with self.subTest(ids=ids):
+                self.assertEqual(
+                    evaluate_render_layers(case, {**observed, "page_ids": ids}),
+                    ["invalid_display_page_ids"],
+                )
+        self.assertEqual(
+            evaluate_pdf_navigation(case, observed, Path("a.pdf"), Path("b.pdf"), 3),
+            ["display_pdf_page_count_mismatch"],
+        )
+
+    def test_pdf_navigation_tracks_each_named_destination_and_heading_across_pages(self) -> None:
+        case = {
+            "expected_source_anchors": [
+                {"page": 1, "file": "main.tex", "text": "North Harbor", "label": "sec:north"},
+                {"page": 2, "file": "child.tex", "text": "South Harbor", "label": "sec:south"},
+            ]
+        }
+        titles = b"1 North\nHarbor\n\f2 South Harbor\n\f"
+        swapped = b"1 South Harbor\n\f2 North Harbor\n\f"
+        destinations = (
+            b'Page  Destination                 Name\n'
+            b'   1 [ XYZ   75  623 null      ] "sec:north"\n'
+            b'   2 [ XYZ   75  623 null      ] "sec:south"\n'
+        )
+
+        def findings(
+            names: bytes = destinations, latexd: bytes = titles, pdflatex: bytes = titles
+        ) -> list[str]:
+            def poppler(command: list[str]) -> bytes:
+                if command == ["pdfinfo", "-dests", "a.pdf"]:
+                    return names
+                self.assertEqual(command[0], "pdftotext")
+                return {"a.pdf": latexd, "b.pdf": pdflatex}[command[-2]]
+
+            with patch("run_component_suite.run_pdf_tool", side_effect=poppler):
+                return evaluate_pdf_navigation(
+                    case, {"page_ids": ["one", "two"]}, Path("a.pdf"), Path("b.pdf"), 2
+                )
+
+        self.assertEqual(findings(), [])
+        self.assertEqual(
+            findings(names=destinations.replace(b"   2 [", b"   1 [")),
+            ["pdf_destination_mismatch:2:sec:south"],
+        )
+        self.assertEqual(
+            findings(names=destinations + b'  2 [ XYZ 1 2 null ] "sec:north"\n'),
+            ["pdf_destination_mismatch:1:sec:north"],
+        )
+        self.assertEqual(
+            findings(names=b""),
+            ["pdf_destination_mismatch:1:sec:north", "pdf_destination_mismatch:2:sec:south"],
+        )
+        self.assertEqual(
+            findings(latexd=titles.replace(b"South Harbor", b"South Harbors")),
+            ["pdf_heading_mismatch:latexd:2:South Harbor"],
+        )
+        for renderer in ("latexd", "pdflatex"):
+            with self.subTest(renderer=renderer):
+                self.assertEqual(
+                    findings(**{renderer: swapped}),
+                    [
+                        f"pdf_heading_mismatch:{renderer}:1:North Harbor",
+                        f"pdf_heading_mismatch:{renderer}:2:South Harbor",
+                    ],
+                )
+
     def test_page_break_kind_order_and_multiplicity_must_survive_both_layers(self) -> None:
         expected = ["new_page", "clear_page", "new_page"]
         observed = {
@@ -212,8 +291,10 @@ class ComponentLayerTests(unittest.TestCase):
                 json.dumps({"blocks": [{"kind": "heading"}]})
             )
             (output / "page-display-list.json").write_text(
-                json.dumps([{"ops": [{"kind": "text_run"}, "save"]}])
+                json.dumps([{"page_id": "stable", "ops": [{"kind": "text_run"}, "save"]}])
             )
+            navigation = observed_render_layers(output, sources={})
+            self.assertEqual(navigation["page_ids"], ["stable"])
             self.assertEqual(
                 observed_render_layers(output),
                 {
@@ -249,8 +330,12 @@ class ComponentLayerTests(unittest.TestCase):
 
 class ComponentArtifactTests(unittest.TestCase):
     def test_named_executable_keeps_tex_format_selecting_symlink_name(self) -> None:
-        with patch("run_component_suite.shutil.which", return_value="/usr/bin/pdflatex"):
-            self.assertEqual(resolve_named_executable("pdflatex"), Path("/usr/bin/pdflatex"))
+        alias = ROOT / "bin" / "pdflatex"
+        with (
+            patch("run_component_suite.shutil.which", return_value=str(alias)),
+            patch.object(Path, "resolve", return_value=alias.with_name("pdftex")),
+        ):
+            self.assertEqual(resolve_named_executable("pdflatex"), alias)
 
     def test_pdf_comparison_retains_viewable_page_and_diff_pngs(self) -> None:
         latexd = GrayscaleRaster(2, 1, bytes([0, 255]))

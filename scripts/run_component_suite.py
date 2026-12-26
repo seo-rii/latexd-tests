@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -17,7 +18,7 @@ from component_manifest import (
     read_component_manifest,
     select_component_cases,
 )
-from pdf_diff import REQUIRED_PDF_TOOLS, compare_pdfs, evaluate_pdf_comparison
+from pdf_diff import REQUIRED_PDF_TOOLS, compare_pdfs, evaluate_pdf_comparison, run_pdf_tool
 
 
 DEFAULT_MANIFEST = ROOT / "fixtures" / "components" / "manifest.json"
@@ -107,6 +108,7 @@ def observed_render_layers(
         "draw_ops": sorted(draw_ops),
     }
     if sources is not None:
+        observed["page_ids"] = [page.get("page_id") for page in display_lists]
         observed["event_page_breaks"] = [
             event["event"].get("break_kind") for event in events
             if event["event"]["kind"] == "page_break"
@@ -143,6 +145,14 @@ def evaluate_render_layers(
         for layer in ("event_page_breaks", "ir_page_breaks"):
             if observed[layer] != case["expected_page_breaks"]:
                 findings.append(f"{layer}_mismatch")
+    if "page_ids" in observed:
+        ids = observed["page_ids"]
+        if (
+            not ids
+            or any(not isinstance(key, str) or not key.strip() for key in ids)
+            or len(set(ids)) != len(ids)
+        ):
+            findings.append("invalid_display_page_ids")
     for anchor in case.get("expected_source_anchors", []):
         for field in ("text", "label"):
             expected = {"page": anchor["page"], "file": anchor["file"], field: anchor[field]}
@@ -150,6 +160,41 @@ def evaluate_render_layers(
                 findings.append(
                     f"source_anchor_mismatch:{anchor['file']}:{anchor['page']}:{anchor[field]}"
                 )
+    return findings
+
+
+def evaluate_pdf_navigation(
+    case: dict, observed: dict, latexd_pdf: Path, pdflatex_pdf: Path, latexd_pages: int
+) -> list[str]:
+    """Check the exported page assignment independently of the display list."""
+    findings = []
+    if len(observed["page_ids"]) != latexd_pages:
+        findings.append("display_pdf_page_count_mismatch")
+    anchors = case.get("expected_source_anchors", [])
+    if not anchors:
+        return findings
+
+    # pdfinfo prints one destination per line, e.g. 2 [ XYZ 75 623 null ] "sec:south".
+    destinations: dict[str, list[int]] = {}
+    listing = run_pdf_tool(["pdfinfo", "-dests", str(latexd_pdf)]).decode("utf-8")
+    for line in listing.splitlines():
+        match = re.fullmatch(r'\s*(\d+)\s+\[[^\]]+\]\s+"(.+)"\s*', line)
+        if match:
+            destinations.setdefault(match[2], []).append(int(match[1]))
+    for anchor in anchors:
+        page, label = anchor["page"], anchor["label"]
+        if destinations.get(label) != [page]:
+            findings.append(f"pdf_destination_mismatch:{page}:{label}")
+
+    # Global token overlap cannot detect headings exchanged between pages.
+    for renderer, pdf in (("latexd", latexd_pdf), ("pdflatex", pdflatex_pdf)):
+        text = run_pdf_tool(["pdftotext", "-enc", "UTF-8", str(pdf), "-"]).decode("utf-8")
+        pages = [" ".join(part.split()) for part in text.split("\f")]
+        for anchor in anchors:
+            page, heading = anchor["page"], anchor["text"]
+            phrase = re.escape(" ".join(heading.split()))
+            if page > len(pages) or not re.search(rf"(?<!\w){phrase}(?!\w)", pages[page - 1]):
+                findings.append(f"pdf_heading_mismatch:{renderer}:{page}:{heading}")
     return findings
 
 
@@ -266,6 +311,14 @@ def render_component_case(
         **{field: case[field] for field in THRESHOLD_FIELDS},
     }
     findings = evaluate_render_layers(case, observed)
+    if navigation:
+        page_count = comparison["page_count"]
+        assert isinstance(page_count, dict)
+        findings.extend(
+            evaluate_pdf_navigation(
+                case, observed, latexd_pdf, pdflatex_pdf, page_count["latexd"]
+            )
+        )
     findings.extend(evaluate_pdf_comparison(comparison, thresholds))
     comparison["thresholds"] = thresholds
     comparison["findings"] = findings

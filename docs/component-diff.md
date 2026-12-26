@@ -30,13 +30,21 @@ pixel comparison machine-dependent.
 stream and Document IR. It also checks the destination and text on each of
 four pages. `included-navigation` checks a jump from the entry file into a
 second source file and back. The manifest lists companion files in `inputs`.
-The runner copies only declared files into each project.
+The runner copies only declared files into each project. Across all cases
+with navigation checks, display page IDs must be nonempty and distinct. The
+number of display pages must match the exported latexd PDF.
 
 For each expected anchor, a single matching draw operation must occur on the
 specified page, within its bounds. Its primary source span must also occur in
 the page's source spans. The referenced UTF-8 byte slice must match the text
-or destination name. These checks cover `render-ir` provenance. Stateful edits
-and publication require the separate daemon test.
+or destination name.
+
+The runner also calls Poppler's `pdfinfo -dests` on the exported latexd PDF.
+Each expected label must resolve exactly once and point to its declared page.
+The heading must appear on that page in both PDFs according to `pdftotext`,
+which catches swapped headings even when the document-wide tokens match.
+These checks cover `render-ir` provenance and PDF export. Stateful edits and
+publication require the separate daemon test.
 
 ## Run locally
 
