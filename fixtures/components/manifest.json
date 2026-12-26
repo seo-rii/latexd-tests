@@ -258,6 +258,7 @@
     {
       "id": "page-breaks",
       "title": "Explicit page break",
+      "expected_page_breaks": ["new_page"],
       "category": "layout",
       "source": "fixtures/components/page-breaks.tex",
       "ci_tier": "smoke",
@@ -272,6 +273,56 @@
       "min_unique_token_jaccard": 0.9,
       "min_page_ink_iou": 0.19,
       "min_mean_page_ink_iou": 0.21
+    },
+    {
+      "id": "forced-break-labels",
+      "title": "Label destinations across forced page breaks",
+      "category": "layout",
+      "source": "fixtures/components/forced-break-labels.tex",
+      "ci_tier": "smoke",
+      "expected_event_kinds": ["heading", "label_definition", "page_break", "text"],
+      "expected_ir_block_kinds": ["heading", "paragraph", "page_break"],
+      "expected_draw_ops": ["text_run", "named_destination"],
+      "expected_page_breaks": ["new_page", "clear_page", "clear_double_page"],
+      "expected_source_anchors": [
+        {"page": 1, "file": "main.tex", "text": "North Harbor", "label": "sec:north"},
+        {"page": 2, "file": "main.tex", "text": "Inlet Route", "label": "sec:inlet"},
+        {"page": 3, "file": "main.tex", "text": "South Harbor", "label": "sec:south"},
+        {"page": 4, "file": "main.tex", "text": "Outer Reef", "label": "sec:reef"}
+      ],
+      "forbidden_event_kinds": ["raw_fallback"],
+      "forbidden_ir_block_kinds": ["raw_fallback"],
+      "max_page_count_delta": 0,
+      "min_pdflatex_unique_token_coverage": 1.0,
+      "min_latexd_unique_token_coverage": 1.0,
+      "min_unique_token_jaccard": 1.0,
+      "min_page_ink_iou": 0.39,
+      "min_mean_page_ink_iou": 0.42
+    },
+    {
+      "id": "included-navigation",
+      "title": "Source navigation into and out of an included file",
+      "category": "structure",
+      "source": "fixtures/components/included-navigation.tex",
+      "inputs": ["fixtures/components/included-navigation-body.tex"],
+      "ci_tier": "smoke",
+      "expected_event_kinds": ["heading", "label_definition", "text"],
+      "expected_ir_block_kinds": ["heading", "paragraph"],
+      "expected_draw_ops": ["text_run", "named_destination"],
+      "expected_page_breaks": [],
+      "expected_source_anchors": [
+        {"page": 1, "file": "main.tex", "text": "Trail Map", "label": "sec:map"},
+        {"page": 1, "file": "included-navigation-body.tex", "text": "River Bend", "label": "sec:bend"},
+        {"page": 1, "file": "main.tex", "text": "Ridge View", "label": "sec:ridge"}
+      ],
+      "forbidden_event_kinds": ["raw_fallback"],
+      "forbidden_ir_block_kinds": ["raw_fallback"],
+      "max_page_count_delta": 0,
+      "min_pdflatex_unique_token_coverage": 1.0,
+      "min_latexd_unique_token_coverage": 1.0,
+      "min_unique_token_jaccard": 1.0,
+      "min_page_ink_iou": 0.125,
+      "min_mean_page_ink_iou": 0.125
     },
     {
       "id": "line-breaks",

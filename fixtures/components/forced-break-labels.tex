@@ -1,0 +1,18 @@
+% SPDX-License-Identifier: MIT
+% Each forced break puts the next destination on its own page.
+\documentclass[letterpaper]{article}
+\pdfpagewidth=\paperwidth
+\pdfpageheight=\paperheight
+\begin{document}
+\section{North Harbor}\label{sec:north}
+The ferries return to the northern pier at sunset.
+\newpage
+\section{Inlet Route}\label{sec:inlet}
+A lighthouse marks the inlet before the island crossing.
+\clearpage
+\section{South Harbor}\label{sec:south}
+The southern pier serves small boats in the morning.
+\cleardoublepage
+\section{Outer Reef}\label{sec:reef}
+White buoys mark the reef beyond the harbor entrance.
+\end{document}

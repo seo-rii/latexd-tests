@@ -24,7 +24,48 @@ DEFAULT_MANIFEST = ROOT / "fixtures" / "components" / "manifest.json"
 DEFAULT_REPORTS = ROOT / "component-artifacts"
 
 
-def observed_render_layers(output_dir: Path) -> dict[str, list[str]]:
+def source_anchors(pages: list[dict], sources: dict[str, bytes]) -> list[dict]:
+    """Collect navigable display operations using only declared fixture bytes."""
+    anchors = []
+    for number, page in enumerate(pages, 1):
+        for op in page["ops"]:
+            if not isinstance(op, dict):
+                continue
+            if op.get("kind") == "text_run":
+                value, point, field = op.get("text"), op.get("origin"), "text"
+            elif op.get("kind") == "named_destination":
+                value, point, field = op.get("name"), op.get("point"), "label"
+            else:
+                continue
+            if not isinstance(value, str) or not value.strip() or not isinstance(point, dict):
+                continue
+            if not all(
+                type(point.get(axis)) in (float, int)
+                and 0 <= point[axis] <= page[dimension]
+                for axis, dimension in (("x", "width_pt"), ("y", "height_pt"))
+            ):
+                continue
+            primary = op.get("source", {}).get("primary", {})
+            if primary.get("kind") != "file":
+                continue
+            name = primary.get("path")
+            start, end = primary.get("start_utf8"), primary.get("end_utf8")
+            span = {"path": name, "start_utf8": start, "end_utf8": end}
+            if (
+                name in sources
+                and type(start) is int
+                and type(end) is int
+                and 0 <= start < end <= len(sources[name])
+                and sources[name][start:end] == value.encode("utf-8")
+                and span in page.get("source_spans", [])
+            ):
+                anchors.append({"page": number, "file": name, field: value})
+    return anchors
+
+
+def observed_render_layers(
+    output_dir: Path, *, sources: dict[str, bytes] | None = None
+) -> dict[str, list]:
     events_payload = json.loads((output_dir / "events.json").read_text(encoding="utf-8"))
     document_ir = json.loads((output_dir / "document-ir.json").read_text(encoding="utf-8"))
     display_lists = json.loads(
@@ -60,15 +101,25 @@ def observed_render_layers(output_dir: Path) -> dict[str, list[str]]:
                 draw_ops.add(str(op["kind"]))
             elif isinstance(op, str):
                 draw_ops.add(op)
-    return {
+    observed = {
         "event_kinds": sorted(event_kinds),
         "ir_block_kinds": sorted(block_kinds),
         "draw_ops": sorted(draw_ops),
     }
+    if sources is not None:
+        observed["event_page_breaks"] = [
+            event["event"].get("break_kind") for event in events
+            if event["event"]["kind"] == "page_break"
+        ]
+        observed["ir_page_breaks"] = [
+            block.get("break_kind") for block in blocks if block["kind"] == "page_break"
+        ]
+        observed["source_anchors"] = source_anchors(display_lists, sources)
+    return observed
 
 
 def evaluate_render_layers(
-    case: dict[str, object], observed: dict[str, list[str]]
+    case: dict[str, object], observed: dict[str, list]
 ) -> list[str]:
     findings: list[str] = []
     contracts = (
@@ -88,6 +139,17 @@ def evaluate_render_layers(
         forbidden = {str(value) for value in case.get(forbidden_field, [])}
         actual = set(observed[observed_field])
         findings.extend(f"{finding}:{kind}" for kind in sorted(forbidden & actual))
+    if "expected_page_breaks" in case:
+        for layer in ("event_page_breaks", "ir_page_breaks"):
+            if observed[layer] != case["expected_page_breaks"]:
+                findings.append(f"{layer}_mismatch")
+    for anchor in case.get("expected_source_anchors", []):
+        for field in ("text", "label"):
+            expected = {"page": anchor["page"], "file": anchor["file"], field: anchor[field]}
+            if observed["source_anchors"].count(expected) != 1:
+                findings.append(
+                    f"source_anchor_mismatch:{anchor['file']}:{anchor['page']}:{anchor[field]}"
+                )
     return findings
 
 
@@ -134,11 +196,18 @@ def render_component_case(
     case_dir.mkdir(parents=True)
     source = ROOT / str(case["source"])
     shutil.copyfile(source, case_dir / "source.tex")
+    sources = {"main.tex": source.read_bytes()}
+    for value in case.get("inputs", []):
+        companion = ROOT / value
+        sources[companion.name] = companion.read_bytes()
+        (case_dir / "inputs").mkdir(exist_ok=True)
+        (case_dir / "inputs" / companion.name).write_bytes(sources[companion.name])
 
     with tempfile.TemporaryDirectory(prefix=f"latexd-component-{case_id}-") as temporary:
         project_root = Path(temporary) / "project"
         project_root.mkdir()
-        shutil.copyfile(source, project_root / "main.tex")
+        for name, contents in sources.items():
+            (project_root / name).write_bytes(contents)
         latexd_output = case_dir / "latexd"
         pdflatex_output = case_dir / "pdflatex"
         latexd_output.mkdir()
@@ -182,7 +251,10 @@ def render_component_case(
     pdflatex_pdf = case_dir / "pdflatex" / "main.pdf"
     if not latexd_pdf.is_file() or not pdflatex_pdf.is_file():
         raise RuntimeError("renderer did not produce the expected PDF artifact")
-    observed = observed_render_layers(case_dir / "latexd")
+    navigation = "expected_page_breaks" in case or "expected_source_anchors" in case
+    observed = observed_render_layers(
+        case_dir / "latexd", sources=sources if navigation else None
+    )
     comparison = compare_pdfs(
         latexd_pdf,
         pdflatex_pdf,
@@ -207,6 +279,7 @@ def render_component_case(
         "findings": findings,
         "artifacts": {
             "source": "source.tex",
+            "inputs": [f"inputs/{name}" for name in sources if name != "main.tex"],
             "events": "latexd/events.json",
             "document_ir": "latexd/document-ir.json",
             "page_display_list": "latexd/page-display-list.json",

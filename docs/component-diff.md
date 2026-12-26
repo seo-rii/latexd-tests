@@ -24,6 +24,20 @@ size. Some TeX installations otherwise retain a system-default A4 media box
 while the `article` class computes letter-paper text geometry, which makes a
 pixel comparison machine-dependent.
 
+## Navigation fixtures
+
+`forced-break-labels` compares the ordered page-break kinds in both the event
+stream and Document IR. It also checks the destination and text on each of
+four pages. `included-navigation` checks a jump from the entry file into a
+second source file and back. The manifest lists companion files in `inputs`.
+The runner copies only declared files into each project.
+
+For each expected anchor, a single matching draw operation must occur on the
+specified page, within its bounds. Its primary source span must also occur in
+the page's source spans. The referenced UTF-8 byte slice must match the text
+or destination name. These checks cover `render-ir` provenance. Stateful edits
+and publication require the separate daemon test.
+
 ## Run locally
 
 Install Python 3.11+, stable Rust, TeX Live `pdflatex`, and Poppler utilities,

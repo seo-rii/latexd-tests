@@ -28,6 +28,49 @@ class ComponentManifestError(ValueError):
     pass
 
 
+def owned_source(root: Path, case_id: str, value: object) -> PurePosixPath:
+    source = PurePosixPath(value) if isinstance(value, str) else None
+    if (
+        source is None
+        or source.parent != PurePosixPath("fixtures/components")
+        or source.suffix != ".tex"
+        or "\\" in source.name
+    ):
+        raise ComponentManifestError(
+            f"{case_id}: source must be a safe fixtures/components/*.tex path"
+        )
+    path = root / source
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 16 * 1024:
+        raise ComponentManifestError(f"{case_id}: missing or unsafe fixture: {source}")
+    if b"SPDX-License-Identifier: MIT" not in path.read_bytes()[:512]:
+        raise ComponentManifestError(f"{case_id}: source is missing the MIT SPDX header")
+    return source
+
+
+def validate_navigation(case: dict, available: set[str]) -> None:
+    breaks = case.get("expected_page_breaks", [])
+    if not isinstance(breaks, list) or any(
+        kind not in ("new_page", "clear_page", "clear_double_page") for kind in breaks
+    ):
+        raise ComponentManifestError(f"{case['id']}: invalid expected_page_breaks")
+    anchors = case.get("expected_source_anchors", [])
+    if not isinstance(anchors, list):
+        raise ComponentManifestError(f"{case['id']}: expected_source_anchors must be a list")
+    labels: set[str] = set()
+    for anchor in anchors:
+        if (
+            not isinstance(anchor, dict)
+            or set(anchor) != {"page", "file", "text", "label"}
+            or type(anchor["page"]) is not int
+            or anchor["page"] < 1
+            or any(not isinstance(anchor[k], str) or not anchor[k] for k in ("file", "text", "label"))
+            or anchor["file"] not in available
+            or anchor["label"] in labels
+        ):
+            raise ComponentManifestError(f"{case['id']}: invalid source anchor: {anchor}")
+        labels.add(anchor["label"])
+
+
 def read_component_manifest(
     path: Path, *, repository_root: Path = ROOT
 ) -> dict[str, object]:
@@ -66,26 +109,21 @@ def validate_component_manifest(
         for field in ("title", "category", "source"):
             if not isinstance(case.get(field), str) or not case[field].strip():
                 raise ComponentManifestError(f"{case_id}: {field} must be non-empty")
-        source = PurePosixPath(str(case["source"]))
-        if (
-            source.is_absolute()
-            or ".." in source.parts
-            or source.suffix != ".tex"
-            or source.parent != PurePosixPath("fixtures/components")
-        ):
-            raise ComponentManifestError(
-                f"{case_id}: source must be a safe fixtures/components/*.tex path"
-            )
+        source = owned_source(repository_root, case_id, case["source"])
         source_text = source.as_posix()
         if source_text in seen_sources:
             raise ComponentManifestError(f"duplicate component source: {source_text}")
         seen_sources.add(source_text)
-        source_path = repository_root / source
-        if not source_path.is_file():
-            raise ComponentManifestError(f"{case_id}: source does not exist: {source_text}")
-        prefix = source_path.read_text(encoding="utf-8")[:512]
-        if "SPDX-License-Identifier: MIT" not in prefix:
-            raise ComponentManifestError(f"{case_id}: source is missing the MIT SPDX header")
+        inputs = case.get("inputs", [])
+        if not isinstance(inputs, list):
+            raise ComponentManifestError(f"{case_id}: inputs must be a list")
+        available = {"main.tex"}
+        for value in inputs:
+            companion = owned_source(repository_root, case_id, value)
+            if companion == source or companion.name in available:
+                raise ComponentManifestError(f"{case_id}: duplicate input: {companion}")
+            available.add(companion.name)
+        validate_navigation(case, available)
 
         if case.get("ci_tier") not in TIERS:
             raise ComponentManifestError(f"{case_id}: ci_tier must be smoke or full")

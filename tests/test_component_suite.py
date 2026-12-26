@@ -24,6 +24,7 @@ from run_component_suite import (  # noqa: E402
     evaluate_render_layers,
     observed_render_layers,
     resolve_named_executable,
+    source_anchors,
 )
 
 
@@ -32,7 +33,11 @@ class ComponentManifestTests(unittest.TestCase):
         payload = read_component_manifest(ROOT / "fixtures" / "components" / "manifest.json")
         cases = select_component_cases(payload, "smoke", set())
         categories = {str(case["category"]) for case in cases}
-        self.assertGreaterEqual(len(cases), 17)
+        self.assertGreaterEqual(len(cases), 19)
+        self.assertTrue(
+            {"forced-break-labels", "included-navigation"}
+            <= {str(case["id"]) for case in cases}
+        )
         self.assertIn("table-resizebox", {str(case["id"]) for case in cases})
         self.assertTrue(
             {"text", "structure", "lists", "math", "tables", "citations", "layout"}
@@ -70,6 +75,49 @@ class ComponentManifestTests(unittest.TestCase):
         with self.assertRaisesRegex(ComponentManifestError, "must be between 0 and 1"):
             validate_component_manifest(payload)
 
+    def test_companion_inputs_must_be_small_declared_mit_sources(self) -> None:
+        payload = read_component_manifest(ROOT / "fixtures/components/manifest.json")
+        case = next(case for case in payload["cases"] if case["id"] == "included-navigation")
+        payload["cases"] = [case]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            main = root / case["source"]
+            main.parent.mkdir(parents=True)
+            main.write_bytes((ROOT / case["source"]).read_bytes())
+            companion = root / case["inputs"][0]
+            companion.write_text("unlicensed")
+            with self.assertRaisesRegex(ComponentManifestError, "MIT SPDX"):
+                validate_component_manifest(payload, repository_root=root)
+            companion.write_bytes(b"% SPDX-License-Identifier: MIT\n" + b"A" * 16384)
+            with self.assertRaisesRegex(ComponentManifestError, "unsafe fixture"):
+                validate_component_manifest(payload, repository_root=root)
+            companion.write_bytes((ROOT / case["inputs"][0]).read_bytes())
+            validate_component_manifest(payload, repository_root=root)
+            for inputs in [
+                ["fixtures/components/../outside.tex"],
+                [case["source"]],
+                case["inputs"] * 2,
+                [],
+            ]:
+                with self.subTest(inputs=inputs), self.assertRaises(ComponentManifestError):
+                    validate_component_manifest(
+                        {**payload, "cases": [{**case, "inputs": inputs}]},
+                        repository_root=root,
+                    )
+
+    def test_manifest_rejects_unrecognized_breaks_and_ambiguous_anchors(self) -> None:
+        payload = read_component_manifest(ROOT / "fixtures/components/manifest.json")
+        case = next(case for case in payload["cases"] if case["id"] == "forced-break-labels")
+        anchor = case["expected_source_anchors"][0]
+        for change in [
+            {"expected_page_breaks": ["typo"]},
+            {"expected_source_anchors": [anchor, anchor]},
+            {"expected_source_anchors": [{**anchor, "page": 0}]},
+            {"expected_source_anchors": [{**anchor, "file": "../other.tex"}]},
+        ]:
+            with self.subTest(change=change), self.assertRaises(ComponentManifestError):
+                validate_component_manifest({**payload, "cases": [{**case, **change}]})
+
     def test_fixtures_pin_pdf_media_box_and_meaningful_raster_floor(self) -> None:
         payload = read_component_manifest(
             ROOT / "fixtures" / "components" / "manifest.json"
@@ -93,6 +141,67 @@ class ComponentManifestTests(unittest.TestCase):
 
 
 class ComponentLayerTests(unittest.TestCase):
+    def test_page_break_kind_order_and_multiplicity_must_survive_both_layers(self) -> None:
+        expected = ["new_page", "clear_page", "new_page"]
+        observed = {
+            "event_kinds": ["page_break"],
+            "ir_block_kinds": ["page_break"],
+            "draw_ops": [],
+            "event_page_breaks": expected,
+            "ir_page_breaks": expected,
+        }
+        case = {"expected_page_breaks": expected}
+        self.assertEqual(evaluate_render_layers(case, observed), [])
+        observed["event_page_breaks"] = expected[1:]
+        observed["ir_page_breaks"] = sorted(expected)
+        self.assertEqual(
+            evaluate_render_layers(case, observed),
+            ["event_page_breaks_mismatch", "ir_page_breaks_mismatch"],
+        )
+
+    def test_anchor_needs_the_correct_file_page_bytes_and_visible_point(self) -> None:
+        contents = "길 Bend sec:bend".encode()
+        sources = {"child.tex": contents, "main.tex": contents}
+        page = {"width_pt": 100, "height_pt": 120, "ops": [], "source_spans": []}
+        for kind, key, name, location in [
+            ("text_run", "text", "Bend", "origin"),
+            ("named_destination", "name", "sec:bend", "point"),
+        ]:
+            start = contents.index(name.encode())
+            span = {"path": "child.tex", "start_utf8": start, "end_utf8": start + len(name)}
+            page["source_spans"].append(span)
+            page["ops"].append(
+                {
+                    "kind": kind,
+                    key: name,
+                    location: {"x": 20, "y": 25},
+                    "source": {"primary": {"kind": "file", **span}},
+                }
+            )
+        anchor = {"page": 1, "file": "child.tex", "text": "Bend", "label": "sec:bend"}
+        case = {"expected_source_anchors": [anchor]}
+        observed = {"event_kinds": [], "ir_block_kinds": [], "draw_ops": []}
+
+        def findings(pages: list[dict]) -> list[str]:
+            observed["source_anchors"] = source_anchors(pages, sources)
+            return evaluate_render_layers(case, observed)
+
+        self.assertEqual(findings([page]), [])
+        self.assertEqual(len(findings([{"ops": []}, page])), 2)
+        text = page["ops"][0]["source"]["primary"]
+        text["path"] = "main.tex"
+        page["source_spans"][0]["path"] = "main.tex"
+        self.assertEqual(findings([page]), ["source_anchor_mismatch:child.tex:1:Bend"])
+        text["path"] = page["source_spans"][0]["path"] = "child.tex"
+        text["start_utf8"] = page["source_spans"][0]["start_utf8"] = 2
+        self.assertEqual(findings([page]), ["source_anchor_mismatch:child.tex:1:Bend"])
+        text["start_utf8"] = page["source_spans"][0]["start_utf8"] = 4
+        page["ops"][1]["point"]["x"] = 101
+        self.assertEqual(findings([page]), ["source_anchor_mismatch:child.tex:1:sec:bend"])
+        page["ops"][1]["point"]["x"] = 20
+        page["source_spans"].pop()
+        self.assertEqual(findings([page]), ["source_anchor_mismatch:child.tex:1:sec:bend"])
+
     def test_layer_observation_reads_each_stable_render_boundary(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
