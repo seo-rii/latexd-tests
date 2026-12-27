@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from aggregate_corpus import aggregate, main, markdown  # noqa: E402
 from manifest import read_manifest, select_cases  # noqa: E402
+from page_alignment import METHOD, alignment_metrics  # noqa: E402
 from run_suite import DEFAULT_MANIFEST, checkout_revision, manifest_digest, write_summary  # noqa: E402
 
 
@@ -66,6 +67,62 @@ class CorpusCoverageTests(unittest.TestCase):
 
     def merge(self, *rechecks):
         return aggregate(self.manifest, "full", self.shards, list(rechecks))
+
+    def enable_alignment(self):
+        for shard in self.shards:
+            shard["run"]["page_alignment"] = METHOD
+            for row in shard["cases"]:
+                comparison = row["pdf_comparison"]
+                comparison["text"].update(latexd_token_count=18, pdflatex_token_count=18)
+                comparison["page_alignment"] = {"status": "insufficient_evidence"}
+        case = self.first["pdf_comparison"]
+        pairs = [{
+            "latexd_page": 1, "pdflatex_page": 2, "text_dice": 0.8, "ink_iou": 0.6,
+            "latexd_word_pairs": 5, "pdflatex_word_pairs": 5, "shared_word_pairs": 4,
+        }]
+        case["page_alignment"] = {"status": "ok", "pairs": pairs, **alignment_metrics(pairs, 2, 2)}
+        return case["page_alignment"]
+
+    def test_alignment_statistics_separate_unscored_papers_and_count_both_gaps(self):
+        diagnostic = self.enable_alignment()
+        diagnostic["pairs"][0]["debug"] = "private excerpt"
+        result = self.merge()
+        totals = result["summary"]["page_alignment"]
+        self.assertEqual(totals["scored"], 1)
+        self.assertEqual(totals["unavailable"], 99)
+        self.assertEqual(totals["paired_pages"], 1)
+        self.assertEqual(totals["shifted_pages"], 1)
+        self.assertEqual(totals["unpaired_latexd_pages"], 1)
+        self.assertEqual(totals["unpaired_pdflatex_pages"], 1)
+        self.assertEqual(totals["median_ink_iou_including_gaps"], 0.2)
+        self.assertEqual(result["summary"]["matching_page_counts"], 100)
+        self.assertEqual(result["summary"]["clean"], 100)
+        self.assertNotIn("private excerpt", json.dumps(result))
+        self.assertIn("Shifted pairs", markdown(result))
+
+    def test_malformed_alignment_cannot_enter_coverage(self):
+        diagnostic = self.enable_alignment()
+        pair = diagnostic["pairs"][0]
+        for change in (
+            {"shifted_pages": 0}, {"mean_ink_iou_including_gaps": 0.6}, {"pairs": []},
+            {"pairs": [pair, pair]}, {"pairs": [pair, dict(pair, latexd_page=2, pdflatex_page=1)]},
+            {"pairs": [dict(pair, pdflatex_page=3)]}, {"pairs": [dict(pair, text_dice=0.01)]},
+            {"pairs": [dict(pair, shared_word_pairs=3, text_dice=0.6)]},
+            {"pairs": [dict(pair, latexd_word_pairs=20, text_dice=0.32)]},
+            {"pairs": [dict(pair, shared_word_pairs=5)]},
+            {"pairs": [dict(pair, ink_iou=1.2)]}, {"pairs": [dict(pair, pdflatex_page=1)]},
+            {"status": "token_limit"}, {"status": "insufficient_evidence"},
+        ):
+            with self.subTest(change=change), patch.dict(diagnostic, change):
+                with self.assertRaises(ValueError):
+                    self.merge()
+        with patch.dict(self.first["pdf_comparison"], page_alignment=None):
+            with self.assertRaisesRegex(ValueError, "missing page alignment"):
+                self.merge()
+        for shard in self.shards:
+            del shard["run"]["page_alignment"]
+        with self.assertRaisesRegex(ValueError, "undeclared"):
+            self.merge()
 
     def test_complete_shards_are_ordered_and_exclude_paths_and_diagnostics(self):
         self.first["internal_diagnostics"] = ["/private/compiler.log"]

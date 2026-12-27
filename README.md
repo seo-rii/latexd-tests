@@ -68,7 +68,10 @@ python3 scripts/aggregate_corpus.py --tier full \
 
 The report separates clean cases, known limitations and new findings. It
 counts exact page matches and unmatched pages, and groups measured PDFs by
-render mode. An explicit `--recheck` can annotate a previous finding while
+render mode. A separate [page correspondence diagnostic](./docs/licensed-corpus-fidelity.md#page-correspondence)
+uses distinctive text to detect page shifts and measures ink overlap on the
+matched pages. Regression gates keep comparing the original page indices.
+An explicit `--recheck` can annotate a previous finding while
 preserving the original result, commit and exit status. See the
 [coverage contract](./docs/licensed-corpus-fidelity.md#combining-shards-and-rechecks)
 for archive inputs and reruns.

@@ -9,8 +9,10 @@ import unicodedata
 import zlib
 from collections.abc import Iterator
 from dataclasses import dataclass
-from itertools import zip_longest
+from itertools import chain, zip_longest
 from pathlib import Path
+
+from page_alignment import MAX_PAGES, align_pages
 
 
 TOKEN = re.compile(r"[^\W_]+(?:['’-][^\W_]+)*", re.UNICODE)
@@ -40,10 +42,24 @@ def pdf_page_count(pdf: Path) -> int:
     return int(match.group(1))
 
 
-def normalized_pdf_tokens(pdf: Path) -> list[str]:
+def _normalized_text(pdf: Path) -> str:
     output = run_pdf_tool(["pdftotext", "-enc", "UTF-8", str(pdf), "-"])
-    text = output.decode("utf-8", errors="replace")
-    return TOKEN.findall(unicodedata.normalize("NFKC", text).casefold())
+    return unicodedata.normalize("NFKC", output.decode("utf-8", errors="replace")).casefold()
+
+
+def normalized_pdf_tokens(pdf: Path) -> list[str]:
+    return TOKEN.findall(_normalized_text(pdf))
+
+
+def _tokens_by_page(pdf: Path) -> list[list[str]]:
+    # Leave excess separators in the last string. They remain token boundaries
+    # for global metrics, and the page limit prevents an oversized alignment.
+    pages = _normalized_text(pdf).split("\f", MAX_PAGES + 1)
+    # Poppler terminates even the last page with a form feed. Preserve any
+    # blank pages preceding that terminator, including a final blank page.
+    if len(pages) > 1 and not pages[-1].strip():
+        pages.pop()
+    return [TOKEN.findall(page) for page in pages]
 
 
 def rasterize_pages(
@@ -59,6 +75,11 @@ def rasterize_pages(
             str(output_prefix),
         ]
     )
+    for page in _raster_paths(output_prefix, expected_pages):
+        yield read_pgm(page)
+
+
+def _raster_paths(output_prefix: Path, expected_pages: int | None) -> list[Path]:
     page_pattern = re.compile(rf"^{re.escape(output_prefix.name)}-([0-9]+)\.pgm$")
     pages = []
     for path in output_prefix.parent.glob(f"{output_prefix.name}-*.pgm"):
@@ -73,8 +94,7 @@ def rasterize_pages(
         or any(number != index for index, (number, _) in enumerate(pages, start=1))
     ):
         raise RuntimeError("rasterized page numbers do not match pdfinfo")
-    for _, page in pages:
-        yield read_pgm(page)
+    return [path for _, path in pages]
 
 
 def read_pgm(path: Path) -> GrayscaleRaster:
@@ -250,6 +270,7 @@ def compare_pdfs(
     raster_dpi: int = 72,
     ink_threshold: int = 245,
     artifact_dir: Path | None = None,
+    page_alignment: bool = False,
 ) -> dict[str, object]:
     latexd_pages = pdf_page_count(latexd_pdf)
     pdflatex_pages = pdf_page_count(pdflatex_pdf)
@@ -265,6 +286,7 @@ def compare_pdfs(
             raster_dpi,
             ink_threshold,
             artifact_dir,
+            page_alignment,
         )
 
 
@@ -277,6 +299,7 @@ def _compare_pdf_rasters(
     raster_dpi: int,
     ink_threshold: int,
     artifact_dir: Path | None,
+    page_alignment: bool,
 ) -> dict[str, object]:
     latexd_rasters = rasterize_pages(
         latexd_pdf, raster_dir / "latexd", raster_dpi, expected_pages=latexd_page_count
@@ -320,18 +343,40 @@ def _compare_pdf_rasters(
         "min_ink_iou": round(min(ink_ious), 6),
         "pages": page_rasters,
     }
-    return {
+    comparison = {
         "page_count": {
             "latexd": latexd_page_count,
             "pdflatex": pdflatex_page_count,
             "absolute_delta": abs(latexd_page_count - pdflatex_page_count),
         },
-        "text": text_overlap_metrics(
-            normalized_pdf_tokens(latexd_pdf), normalized_pdf_tokens(pdflatex_pdf)
-        ),
         "first_page_raster": {"dpi": raster_dpi, **page_rasters[0]},
         "all_pages_raster": all_pages_raster,
     }
+    if page_alignment:
+        del latexd, pdflatex  # Release the final indexed pair before reading shifted pages.
+        left, right = _tokens_by_page(latexd_pdf), _tokens_by_page(pdflatex_pdf)
+        comparison["text"] = text_overlap_metrics(
+            list(chain.from_iterable(left)), list(chain.from_iterable(right))
+        )
+        # Reuse this invocation's verified PGM files. Only shifted pairs need
+        # another decode, and at most one pair is loaded at a time.
+        a = _raster_paths(raster_dir / "latexd", latexd_page_count)
+        b = _raster_paths(raster_dir / "pdflatex", pdflatex_page_count)
+
+        def ink_iou(i: int, j: int) -> float:
+            if i == j:
+                return ink_ious[i - 1]
+            metrics = raster_overlap_metrics(read_pgm(a[i - 1]), read_pgm(b[j - 1]), ink_threshold)
+            return float(metrics["ink_iou"])
+
+        comparison["page_alignment"] = align_pages(
+            left, right, latexd_page_count, pdflatex_page_count, ink_iou
+        )
+    else:
+        comparison["text"] = text_overlap_metrics(
+            normalized_pdf_tokens(latexd_pdf), normalized_pdf_tokens(pdflatex_pdf)
+        )
+    return comparison
 
 
 def evaluate_pdf_comparison(

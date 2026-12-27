@@ -8,6 +8,9 @@ import statistics
 from pathlib import Path
 
 from manifest import FINDINGS, RENDER_MODES, read_manifest, select_cases, select_shard
+from page_alignment import (
+    MAX_PAGES, MAX_TOKENS, METHOD, MIN_COMMON, MIN_DICE, UNAVAILABLE, alignment_metrics,
+)
 from pdf_diff import evaluate_pdf_comparison
 from run_suite import DEFAULT_MANIFEST, REVISION, manifest_digest
 
@@ -24,6 +27,57 @@ def ratio(value: object) -> float:
 
 def require_positive(value: object) -> None:
     require(type(value) is int and value > 0, "expected a positive integer")
+
+
+def checked_alignment(comparison: dict, actual: int, reference: int, indexed: list[float]) -> dict:
+    data = comparison.get("page_alignment")
+    require(isinstance(data, dict), "missing page alignment")
+    status = data.get("status")
+    require(status == "ok" or status in UNAVAILABLE, "invalid alignment status")
+    require((status == "page_limit") == (max(actual, reference) > MAX_PAGES), "wrong page limit")
+    if status not in ("page_limit", "text_page_count_mismatch"):
+        text = comparison["text"]
+        counts = [text["latexd_token_count"], text["pdflatex_token_count"]]
+        require(all(type(v) is int and v >= 0 for v in counts), "invalid token count")
+        require((status == "token_limit") == (max(counts) > MAX_TOKENS), "wrong token limit")
+    if status != "ok":
+        require(data == {"status": status}, "unexpected metrics for unavailable alignment")
+        return {"status": status}
+    pairs = data["pairs"]
+    require(isinstance(pairs, list) and 0 < len(pairs) <= min(actual, reference), "invalid pairs")
+    last_i = last_j = 0
+    remaining_left, remaining_right = counts
+    for pair in pairs:
+        i, j = pair["latexd_page"], pair["pdflatex_page"]
+        require(
+            type(i) is int and type(j) is int and last_i < i <= actual and last_j < j <= reference,
+            "invalid alignment order or page number",
+        )
+        left, right = pair["latexd_word_pairs"], pair["pdflatex_word_pairs"]
+        shared = pair["shared_word_pairs"]
+        require(
+            all(type(v) is int for v in (left, right, shared))
+            and MIN_COMMON <= shared <= min(left, right)
+            and left < remaining_left and right < remaining_right,
+            "invalid alignment word counts",
+        )
+        # Each page with k distinct adjacent pairs needs at least k+1 tokens.
+        remaining_left -= left + 1
+        remaining_right -= right + 1
+        dice = 2 * shared / (left + right)
+        require(
+            dice >= MIN_DICE and ratio(pair["text_dice"]) == round(dice, 6),
+            "invalid alignment text score",
+        )
+        ink = ratio(pair["ink_iou"])
+        require(i != j or ink == indexed[i - 1], "alignment contradicts indexed ink IoU")
+        last_i, last_j = i, j
+    metrics = alignment_metrics(pairs, actual, reference)
+    require(
+        all(type(data[key]) is type(value) and data[key] == value for key, value in metrics.items()),
+        "inconsistent alignment metrics",
+    )
+    return {"status": status, **metrics}
 
 
 def checked_case(case: dict, report: dict, run: dict) -> dict:
@@ -96,6 +150,10 @@ def checked_case(case: dict, report: dict, run: dict) -> dict:
         gates.add("render_mode_mismatch")
     require(gates <= set(findings), f"{name}: missing comparison findings")
     text = comparison["text"]
+    if "page_alignment" in run:
+        row["page_alignment"] = checked_alignment(comparison, actual, reference, ious)
+    else:
+        require("page_alignment" not in comparison, "undeclared page alignment")
     row.update(
         render_mode=mode, internal_page_count=actual, oracle_page_count=reference,
         common_pages=common, unmatched_pages=abs(actual - reference),
@@ -121,6 +179,19 @@ def totals(rows: list[dict]) -> dict:
     }
     for key in ("text_jaccard", "mean_ink_iou", "mean_ink_iou_including_unmatched"):
         result[f"median_{key}"] = statistics.median(row[key] for row in measured) if measured else None
+    diagnostics = [row["page_alignment"] for row in measured if "page_alignment" in row]
+    aligned = [entry for entry in diagnostics if entry["status"] == "ok"]
+    result["page_alignment"] = {
+        "scored": len(aligned),
+        "unavailable": len(diagnostics) - len(aligned),
+        **{
+            key: sum(entry[key] for entry in aligned)
+            for key in ("paired_pages", "shifted_pages", "unpaired_latexd_pages", "unpaired_pdflatex_pages")
+        },
+        "median_ink_iou_including_gaps": statistics.median(
+            entry["mean_ink_iou_including_gaps"] for entry in aligned
+        ) if aligned else None,
+    }
     return result
 
 
@@ -131,6 +202,7 @@ def aggregate(manifest: dict, tier: str, shards: list[dict], rechecks: list[dict
     require(bool(shards), "no shards supplied")
     run = shards[0]["run"]
     require(isinstance(run, dict), "missing run metadata")
+    require(run.get("page_alignment", METHOD) == METHOD, "unsupported page alignment")
     for key in ("latexd_revision", "suite_revision"):
         require(isinstance(run[key], str) and REVISION.fullmatch(run[key]), f"invalid {key}")
     require(run["tier"] == tier and run["manifest_sha256"] == digest, "tier or manifest mismatch")
@@ -178,6 +250,7 @@ def aggregate(manifest: dict, tier: str, shards: list[dict], rechecks: list[dict
         "suite_revision": run["suite_revision"],
         "initial_latexd_revision": run["latexd_revision"],
         "raster_dpi": run["raster_dpi"],
+        "page_alignment": run.get("page_alignment"),
         "case_timeout_seconds": run["case_timeout_seconds"],
         "memory_limit_mib": run["memory_limit_mib"],
         "initial": totals(ordered),
@@ -210,6 +283,23 @@ def markdown(result: dict) -> str:
             f"| {entry['common_pages']} | {entry['unmatched_pages']} |"
         )
     lines.extend(["", "Mode rows cover compared PDFs only and include any rechecks.", ""])
+    if result["page_alignment"]:
+        lines.extend([
+            "### Page correspondence diagnostics",
+            "",
+            "| Scope | PDFs scored | Unavailable | Paired pages | Shifted pairs | Unpaired latexd | Unpaired oracle | Median IoU with gaps |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        ])
+        for label, entry in {**groups, **result["by_render_mode"]}.items():
+            data = entry["page_alignment"]
+            median = data["median_ink_iou_including_gaps"]
+            score = f"{median:.4f}" if median is not None else "n/a"
+            lines.append(
+                f"| {label} | {data['scored']} | {data['unavailable']} | {data['paired_pages']} "
+                f"| {data['shifted_pages']} | {data['unpaired_latexd_pages']} "
+                f"| {data['unpaired_pdflatex_pages']} | {score} |"
+            )
+        lines.extend(["", "Page totals and medians cover scored PDFs only. Gates use the original page indices.", ""])
     for change in result["rechecks"]:
         updated = change["recheck"]
         lines.append(f"- Rechecked {updated['arxiv_id']}{updated['version']} at `{updated['latexd_revision']}`")

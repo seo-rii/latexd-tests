@@ -14,6 +14,7 @@ import tempfile
 from pathlib import Path
 
 from manifest import FINDINGS, read_manifest, select_cases, select_shard
+from page_alignment import METHOD
 from pdf_diff import compare_pdfs, evaluate_pdf_comparison
 
 
@@ -148,7 +149,8 @@ def evaluate_case_fidelity(
 
     render_mode = classify_render_mode(artifact_paths["internal_document_ir"])
     comparison = compare_pdfs(
-        artifact_paths["internal_pdf"], artifact_paths["oracle_pdf"], raster_dpi=raster_dpi
+        artifact_paths["internal_pdf"], artifact_paths["oracle_pdf"],
+        raster_dpi=raster_dpi, page_alignment=True,
     )
     thresholds = {
         field: case[field] for field in FIDELITY_THRESHOLD_FIELDS if field in case
@@ -291,6 +293,7 @@ def main() -> None:
         "case_timeout_seconds": args.case_timeout,
         "memory_limit_mib": args.memory_limit_mib if sys.platform != "win32" else None,
         "raster_dpi": args.raster_dpi,
+        "page_alignment": METHOD,
     }
     args.report_dir.mkdir(parents=True, exist_ok=True)
     if not args.no_fetch:

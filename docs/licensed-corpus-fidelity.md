@@ -58,6 +58,45 @@ checks for contiguous page numbers starting at one, verifies counts against
 so an incomplete raster fails evaluation. Page dimensions use top-left
 alignment and white padding. A page with no ink on either side has IoU zero.
 
+## Page correspondence
+
+An inserted page can lower the ink overlap of every later page. The licensed
+runner reports a second comparison under `pdf_comparison.page_alignment`.
+All thresholds and findings continue to use the original page indices.
+
+The method `unique_word_pairs_v1` uses the form feeds in the same Poppler
+text output as the global metrics. For each PDF it drops decimal-only tokens
+and collects distinct pairs of consecutive words per page. A pair appearing
+on several pages of that PDF is discarded to limit the influence of running
+headers and repeated content. The text Dice score is twice the number of
+shared word pairs divided by the sum of the two pages' set sizes. A candidate
+needs at least four shared pairs and a score of at least 0.2.
+
+Dynamic programming selects one-to-one matches in page order, maximizing
+the sum of text scores rounded to six decimal places. Ink overlap plays no
+role in selection. The runner reuses the indexed IoU when page numbers agree.
+For shifted pairs it reads the corresponding temporary rasters again. No extra
+Poppler invocation is needed. Each match records two one-based page numbers,
+distinct and shared word-pair counts, text Dice and ink IoU. Text and word
+pairs stay out of the report.
+
+For `status: ok`, `mean_paired_ink_iou` averages matched pairs.
+`mean_ink_iou_including_gaps` also counts every unpaired page on each side
+as zero. For example, when pages A, X, B, C replace A, B, C and the three
+corresponding pages have identical nonempty ink, the paired mean is 1.0.
+Two pairs have shifted by one page and the extra page X reduces the mean
+with gaps to 0.75. A deletion and an insertion can cancel in the page count
+and still contribute two gaps.
+
+The diagnostic is conservative. Repeated pages, short pages, figure-only
+pages and substantial reflow may leave pages unpaired. A gap alone does not
+prove that a page is missing. With no reliable pairs the status is
+`insufficient_evidence`. A discrepancy between text page boundaries and
+`pdfinfo` yields `text_page_count_mismatch`. The runner skips alignment if
+either PDF exceeds 1,024 pages (`page_limit`) or 500,000 normalized tokens
+(`token_limit`). This bounds the alignment table to 1,048,576 page pairs.
+These statuses have no score and leave the global and indexed comparisons intact.
+
 ## Render modes
 
 The runner reads the internal Document IR and classifies its top-level blocks:
@@ -79,6 +118,16 @@ identify the same manifest, suite commit, latexd commit, raster DPI and resource
 limits. The command checks each paper's ID, version and position in the
 deterministic partition. It checks page counts, raster indices, IoU summaries
 and comparison gates before counting a measured PDF.
+
+When `run.page_alignment` identifies the method, every measured PDF must
+include that diagnostic. The aggregator checks page order and range, verifies
+the Dice score from word-pair counts, checks indexed IoU for unshifted pairs,
+and recomputes gap counts
+and averages. It reports how many PDFs had a score and how many did not.
+Pair totals and the median of per-paper means with gaps use scored PDFs only.
+The aggregate keeps per-paper status and totals. The individual page numbers
+remain in the shard summaries. Earlier summaries without alignment still
+aggregate with one another.
 
 Use a clean Git checkout for each repository. For exported trees without Git
 metadata, provide the exact 40-character lowercase commit IDs to
