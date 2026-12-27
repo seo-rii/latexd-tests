@@ -7,7 +7,9 @@ import subprocess
 import tempfile
 import unicodedata
 import zlib
+from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import zip_longest
 from pathlib import Path
 
 
@@ -44,7 +46,9 @@ def normalized_pdf_tokens(pdf: Path) -> list[str]:
     return TOKEN.findall(unicodedata.normalize("NFKC", text).casefold())
 
 
-def rasterize_pages(pdf: Path, output_prefix: Path, dpi: int) -> list[GrayscaleRaster]:
+def rasterize_pages(
+    pdf: Path, output_prefix: Path, dpi: int, *, expected_pages: int | None = None
+) -> Iterator[GrayscaleRaster]:
     run_pdf_tool(
         [
             "pdftoppm",
@@ -60,11 +64,17 @@ def rasterize_pages(pdf: Path, output_prefix: Path, dpi: int) -> list[GrayscaleR
     for path in output_prefix.parent.glob(f"{output_prefix.name}-*.pgm"):
         match = page_pattern.fullmatch(path.name)
         if match is not None:
-            pages.append((int(match.group(1)), read_pgm(path)))
+            pages.append((int(match.group(1)), path))
     pages.sort(key=lambda item: item[0])
     if not pages:
         raise RuntimeError("pdftoppm did not produce any page rasters")
-    return [raster for _, raster in pages]
+    if expected_pages is not None and (
+        len(pages) != expected_pages
+        or any(number != index for index, (number, _) in enumerate(pages, start=1))
+    ):
+        raise RuntimeError("rasterized page numbers do not match pdfinfo")
+    for _, page in pages:
+        yield read_pgm(page)
 
 
 def read_pgm(path: Path) -> GrayscaleRaster:
@@ -131,30 +141,26 @@ def raster_overlap_metrics(
         raise ValueError("ink threshold must be between 0 and 255")
     width = max(latexd.width, pdflatex.width)
     height = max(latexd.height, pdflatex.height)
-    latexd_ink = 0
-    pdflatex_ink = 0
-    intersection = 0
-    union = 0
-    differing = 0
-    for y in range(height):
-        for x in range(width):
-            latexd_pixel = (
-                latexd.pixels[y * latexd.width + x]
-                if x < latexd.width and y < latexd.height
-                else 255
-            )
-            pdflatex_pixel = (
-                pdflatex.pixels[y * pdflatex.width + x]
-                if x < pdflatex.width and y < pdflatex.height
-                else 255
-            )
-            latexd_has_ink = latexd_pixel < ink_threshold
-            pdflatex_has_ink = pdflatex_pixel < ink_threshold
-            latexd_ink += int(latexd_has_ink)
-            pdflatex_ink += int(pdflatex_has_ink)
-            intersection += int(latexd_has_ink and pdflatex_has_ink)
-            union += int(latexd_has_ink or pdflatex_has_ink)
-            differing += int(latexd_has_ink != pdflatex_has_ink)
+    # A thresholded byte has exactly one set bit for ink. Compare the shared
+    # rectangle at the top left, with white outside either page's bounds.
+    table = b"\x01" * ink_threshold + b"\x00" * (256 - ink_threshold)
+    left = latexd.pixels.translate(table)
+    right = pdflatex.pixels.translate(table)
+    latexd_ink = left.count(1)
+    pdflatex_ink = right.count(1)
+    if latexd.width == pdflatex.width:
+        intersection = (int.from_bytes(left, "little") & int.from_bytes(right, "little")).bit_count()
+    else:
+        shared = min(latexd.width, pdflatex.width)
+        intersection = 0
+        for y in range(min(latexd.height, pdflatex.height)):
+            a, b = y * latexd.width, y * pdflatex.width
+            intersection += (
+                int.from_bytes(left[a : a + shared], "little")
+                & int.from_bytes(right[b : b + shared], "little")
+            ).bit_count()
+    union = latexd_ink + pdflatex_ink - intersection
+    differing = union - intersection
     return {
         "ink_threshold": ink_threshold,
         "latexd_width_px": latexd.width,
@@ -247,29 +253,19 @@ def compare_pdfs(
 ) -> dict[str, object]:
     latexd_pages = pdf_page_count(latexd_pdf)
     pdflatex_pages = pdf_page_count(pdflatex_pdf)
-    if artifact_dir is None:
-        with tempfile.TemporaryDirectory(prefix="latexd-pdf-diff-") as temporary:
-            return _compare_pdf_rasters(
-                latexd_pdf,
-                pdflatex_pdf,
-                latexd_pages,
-                pdflatex_pages,
-                Path(temporary),
-                raster_dpi,
-                ink_threshold,
-                False,
-            )
-    artifact_dir.mkdir(parents=True, exist_ok=True)
-    return _compare_pdf_rasters(
-        latexd_pdf,
-        pdflatex_pdf,
-        latexd_pages,
-        pdflatex_pages,
-        artifact_dir,
-        raster_dpi,
-        ink_threshold,
-        True,
-    )
+    # Each invocation owns its PGM files. Existing pages in an artifact
+    # directory must never fill a missing page or be deleted as scratch data.
+    with tempfile.TemporaryDirectory(prefix="latexd-pdf-diff-") as temporary:
+        return _compare_pdf_rasters(
+            latexd_pdf,
+            pdflatex_pdf,
+            latexd_pages,
+            pdflatex_pages,
+            Path(temporary),
+            raster_dpi,
+            ink_threshold,
+            artifact_dir,
+        )
 
 
 def _compare_pdf_rasters(
@@ -280,40 +276,46 @@ def _compare_pdf_rasters(
     raster_dir: Path,
     raster_dpi: int,
     ink_threshold: int,
-    retain_artifacts: bool,
+    artifact_dir: Path | None,
 ) -> dict[str, object]:
-    latexd_rasters = rasterize_pages(latexd_pdf, raster_dir / "latexd", raster_dpi)
-    pdflatex_rasters = rasterize_pages(pdflatex_pdf, raster_dir / "pdflatex", raster_dpi)
-    if len(latexd_rasters) != latexd_page_count or len(pdflatex_rasters) != pdflatex_page_count:
-        raise RuntimeError("rasterized page count does not match pdfinfo")
+    latexd_rasters = rasterize_pages(
+        latexd_pdf, raster_dir / "latexd", raster_dpi, expected_pages=latexd_page_count
+    )
+    pdflatex_rasters = rasterize_pages(
+        pdflatex_pdf, raster_dir / "pdflatex", raster_dpi, expected_pages=pdflatex_page_count
+    )
     page_rasters = []
     for page_number, (latexd, pdflatex) in enumerate(
-        zip(latexd_rasters, pdflatex_rasters), start=1
+        zip_longest(latexd_rasters, pdflatex_rasters), start=1
     ):
+        # Still decode unmatched tail pages so malformed output fails the run.
+        if latexd is None or pdflatex is None:
+            continue
         page_report = {
             "page_number": page_number,
             **raster_overlap_metrics(latexd, pdflatex, ink_threshold),
         }
-        if retain_artifacts:
+        if artifact_dir is not None:
             latexd_name = f"page-{page_number:03}-latexd.png"
             pdflatex_name = f"page-{page_number:03}-pdflatex.png"
             diff_name = f"page-{page_number:03}-diff.png"
-            write_raster_png(raster_dir / latexd_name, latexd)
-            write_raster_png(raster_dir / pdflatex_name, pdflatex)
-            write_raster_diff_png(raster_dir / diff_name, latexd, pdflatex, ink_threshold)
+            write_raster_png(artifact_dir / latexd_name, latexd)
+            write_raster_png(artifact_dir / pdflatex_name, pdflatex)
+            write_raster_diff_png(artifact_dir / diff_name, latexd, pdflatex, ink_threshold)
             page_report["artifacts"] = {
                 "latexd": latexd_name,
                 "pdflatex": pdflatex_name,
                 "diff": diff_name,
             }
         page_rasters.append(page_report)
-    if retain_artifacts:
-        for pgm in raster_dir.glob("*.pgm"):
-            pgm.unlink()
     ink_ious = [float(page["ink_iou"]) for page in page_rasters]
     all_pages_raster = {
         "dpi": raster_dpi,
         "common_page_count": len(page_rasters),
+        "unmatched_page_count": abs(latexd_page_count - pdflatex_page_count),
+        "mean_ink_iou_including_unmatched": round(
+            sum(ink_ious) / max(latexd_page_count, pdflatex_page_count), 6
+        ),
         "mean_ink_iou": round(statistics.fmean(ink_ious), 6),
         "min_ink_iou": round(min(ink_ious), 6),
         "pages": page_rasters,

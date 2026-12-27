@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import itertools
 import json
 import subprocess
 import sys
@@ -320,6 +321,10 @@ class OracleReportTests(unittest.TestCase):
             {**case, "arxiv_id": "1706.03762"}, {**case, "version": "v2"},
             identity, {**case, "metric_findings": "build_failed"},
             {**case, "metric_findings": [None]}, {**case, "internal_diagnostics": {}},
+            {**case, "metric_findings": ["/private/source.tex"]},
+            {**case, "oracle_page_count": "/private/source.tex"},
+            {**case, "normalized_common_unique_token_ratio": ["/private/source.tex"]},
+            {**case, "page_count_within_tolerance": "/private/source.tex"},
         ):
             invalid.append(json.dumps({"cases": [entry]}).encode())
         for payload in invalid:
@@ -346,6 +351,20 @@ class OracleReportTests(unittest.TestCase):
         self.assertEqual(list(self.root.rglob("report.json")), [self.report])
         _, diagnostics = load_report_cases(self.root)
         self.assertEqual(diagnostics, {"1406.2661": ["missing.sty"]})
+
+    def test_failed_build_cannot_supply_harness_metrics_or_metadata(self) -> None:
+        failure = {
+            **self.case, "metric_findings": ["build_failed"], "title": "secret",
+            "pdf_comparison": {"text": {"excerpt": "secret"}}, "render_mode": "secret",
+            "unexpected_findings": [],
+        }
+        with self.assertRaisesRegex(SystemExit, "1406.2661: build_failed"):
+            self.invoke(json.dumps({"cases": [failure]}).encode())
+        text = (self.root / "summary.json").read_text(encoding="utf-8")
+        self.assertNotIn("secret", text)
+        case = json.loads(text)["cases"][0]
+        self.assertIsNone(case["pdf_comparison"])
+        self.assertEqual(case["unexpected_findings"], ["build_failed"])
 
 
 class SummaryTests(unittest.TestCase):
@@ -661,7 +680,7 @@ class PdfDiffTests(unittest.TestCase):
                     b"P5\n1 1\n255\n" + bytes([pixel])
                 )
             with patch("pdf_diff.run_pdf_tool", return_value=b""):
-                pages = rasterize_pages(Path("paper.pdf"), prefix, 72)
+                pages = list(rasterize_pages(Path("paper.pdf"), prefix, 72))
 
             self.assertEqual([page.pixels for page in pages], [b"\x01", b"\x02", b"\x0a"])
 
@@ -689,6 +708,8 @@ class PdfDiffTests(unittest.TestCase):
         self.assertEqual(rasterize.call_args_list[0].args[2], 24)
         self.assertEqual(rasterize.call_args_list[1].args[2], 24)
         self.assertEqual(comparison["all_pages_raster"]["common_page_count"], 2)
+        self.assertEqual(comparison["all_pages_raster"]["unmatched_page_count"], 1)
+        self.assertEqual(comparison["all_pages_raster"]["mean_ink_iou_including_unmatched"], 0.666667)
         self.assertEqual(len(comparison["all_pages_raster"]["pages"]), 2)
 
     def test_raster_overlap_metrics_reports_binary_ink_iou(self) -> None:
@@ -699,6 +720,62 @@ class PdfDiffTests(unittest.TestCase):
         self.assertEqual(metrics["union_ink_pixel_count"], 3)
         self.assertEqual(metrics["ink_iou"], 0.333333)
         self.assertEqual(metrics["binary_differing_pixel_ratio"], 0.5)
+
+    def test_binary_metrics_match_white_padded_pixel_sets(self) -> None:
+        def page(width, height):
+            values = bytes([0, 244, 245, 255, 77, 23, 40])
+            return GrayscaleRaster(width, height, (values * 4)[: width * height])
+
+        def ink(raster, threshold):
+            return {
+                (i % raster.width, i // raster.width)
+                for i, pixel in enumerate(raster.pixels)
+                if pixel < threshold
+            }
+
+        for a, b, c, d in itertools.product(range(1, 5), repeat=4):
+            left, right = page(a, b), page(c, d)
+            for threshold in (0, 1, 245, 255):
+                u, v = ink(left, threshold), ink(right, threshold)
+                metrics = raster_overlap_metrics(left, right, threshold)
+                self.assertEqual(metrics["latexd_ink_pixel_count"], len(u))
+                self.assertEqual(metrics["pdflatex_ink_pixel_count"], len(v))
+                self.assertEqual(metrics["intersection_ink_pixel_count"], len(u & v))
+                self.assertEqual(metrics["union_ink_pixel_count"], len(u | v))
+                self.assertEqual(metrics["binary_differing_pixel_count"], len(u ^ v))
+
+    def test_missing_or_duplicate_raster_index_fails_even_when_total_matches(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for i, names in enumerate((("1", "3"), ("1", "01"))):
+                prefix = root / f"doc{i}"
+                for name in names:
+                    (root / f"doc{i}-{name}.pgm").write_bytes(b"P5\n1 1\n255\nX")
+                with (
+                    patch("pdf_diff.run_pdf_tool"),
+                    self.assertRaisesRegex(RuntimeError, "page numbers"),
+                ):
+                    list(rasterize_pages(Path("paper.pdf"), prefix, 72, expected_pages=2))
+
+    def test_unmatched_tail_is_decoded_and_old_artifacts_cannot_fill_a_gap(self) -> None:
+        def render(command):
+            prefix = Path(command[-1])
+            prefix.with_name(prefix.name + "-1.pgm").write_bytes(b"P5\n1 1\n255\nX")
+            if prefix.name == "latexd" and broken_tail:
+                prefix.with_name("latexd-2.pgm").write_bytes(b"P5\n1 1\n255\n")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            stale = output / "latexd-2.pgm"
+            stale.write_bytes(b"P5\n1 1\n255\nX")
+            for broken_tail, error in ((False, RuntimeError), (True, ValueError)):
+                with (
+                    patch("pdf_diff.pdf_page_count", side_effect=[2, 1]),
+                    patch("pdf_diff.run_pdf_tool", side_effect=render),
+                    self.assertRaises(error),
+                ):
+                    compare_pdfs(Path("a.pdf"), Path("b.pdf"), artifact_dir=output)
+                self.assertEqual(stale.read_bytes(), b"P5\n1 1\n255\nX")
 
     def test_pdf_comparison_gate_reports_each_failed_threshold(self) -> None:
         comparison = {

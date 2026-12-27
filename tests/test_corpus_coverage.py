@@ -1,0 +1,215 @@
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from aggregate_corpus import aggregate, main, markdown  # noqa: E402
+from manifest import read_manifest, select_cases  # noqa: E402
+from run_suite import DEFAULT_MANIFEST, checkout_revision, manifest_digest, write_summary  # noqa: E402
+
+
+def measured(case: dict) -> dict:
+    return {
+        "arxiv_id": case["arxiv_id"],
+        "version": case["version"],
+        "internal_page_count": 2,
+        "oracle_page_count": 2,
+        "render_mode": case.get("expected_render_mode", "semantic_layout"),
+        "metric_findings": [],
+        "unexpected_findings": [],
+        "pdf_comparison": {
+            "page_count": {"latexd": 2, "pdflatex": 2, "absolute_delta": 0},
+            "text": {
+                "pdflatex_unique_token_coverage": 1.0,
+                "latexd_unique_token_coverage": 1.0,
+                "unique_token_jaccard": 1.0,
+            },
+            "all_pages_raster": {
+                "dpi": 36, "common_page_count": 2, "unmatched_page_count": 0,
+                "min_ink_iou": 1.0, "mean_ink_iou": 1.0, "mean_ink_iou_including_unmatched": 1.0,
+                "pages": [{"page_number": 1, "ink_iou": 1.0}, {"page_number": 2, "ink_iou": 1.0}],
+            },
+        },
+    }
+
+
+class CorpusCoverageTests(unittest.TestCase):
+    def setUp(self):
+        self.manifest = read_manifest(DEFAULT_MANIFEST)
+        self.cases = select_cases(self.manifest, "full", set())
+        self.run = {
+            "tier": "full",
+            "latexd_revision": "a" * 40,
+            "suite_revision": "b" * 40,
+            "manifest_sha256": manifest_digest(self.manifest),
+            "raster_dpi": 36,
+            "case_timeout_seconds": 300,
+            "memory_limit_mib": 3072,
+        }
+        self.shards = [
+            {
+                "schema_version": 1, "run": dict(self.run), "shard_count": 10, "shard_index": index,
+                "cases": [measured(case) for case in self.cases[index::10]],
+            }
+            for index in range(10)
+        ]
+        self.first = self.shards[0]["cases"][0]
+
+    def merge(self, *rechecks):
+        return aggregate(self.manifest, "full", self.shards, list(rechecks))
+
+    def test_complete_shards_are_ordered_and_exclude_paths_and_diagnostics(self):
+        self.first["internal_diagnostics"] = ["/private/compiler.log"]
+        self.first["pdf_comparison"]["text"]["excerpts"] = ["protected"]
+        self.shards.reverse()
+        result = self.merge()
+        self.assertEqual(result["summary"]["clean"], 100)
+        self.assertEqual(result["summary"]["matching_page_counts"], 100)
+        self.assertEqual(result["summary"]["common_pages"], 200)
+        self.assertEqual(result["by_render_mode"]["included_pdf_passthrough"]["compared"], 1)
+        self.assertEqual([row["arxiv_id"] for row in result["cases"]], [c["arxiv_id"] for c in self.cases])
+        self.assertNotIn("/private", json.dumps(result))
+        self.assertNotIn("protected", json.dumps(result))
+
+    def test_full_run_cannot_be_assembled_from_missing_duplicate_or_wrong_shards(self):
+        with self.assertRaisesRegex(ValueError, "incomplete shard set"):
+            aggregate(self.manifest, "full", self.shards[:-1], [])
+        with self.assertRaisesRegex(ValueError, "duplicate shard"):
+            aggregate(self.manifest, "full", self.shards[:-1] + self.shards[:1], [])
+        self.first["version"] = "v99999"
+        with self.assertRaisesRegex(ValueError, "wrong paper or version"):
+            self.merge()
+        self.shards[0]["cases"].pop()
+        with self.assertRaisesRegex(ValueError, "incomplete shard"):
+            self.merge()
+
+    def test_rejects_different_revisions_settings_and_changed_manifest(self):
+        for key, value in {
+            "raster_dpi": 72, "memory_limit_mib": None, "case_timeout_seconds": 999,
+            "suite_revision": "c" * 40, "latexd_revision": "d" * 40,
+        }.items():
+            with self.subTest(key=key), patch.dict(self.shards[2]["run"], {key: value}):
+                with self.assertRaisesRegex(ValueError, "incompatible shard"):
+                    self.merge()
+        self.cases[0]["max_page_count_delta"] += 1
+        with self.assertRaisesRegex(ValueError, "manifest mismatch"):
+            self.merge()
+
+    def test_comparison_must_cover_every_common_page_and_report_regressions(self):
+        comparison = self.first["pdf_comparison"]
+        raster = comparison["all_pages_raster"]
+        for key, value in (
+            ("dpi", 24), ("pages", raster["pages"][:1]), ("pages", raster["pages"][:1] * 2),
+            ("mean_ink_iou", 0.2), ("unmatched_page_count", 1),
+        ):
+            with self.subTest(key=key), patch.dict(raster, {key: value}):
+                with self.assertRaisesRegex(ValueError, "raster"):
+                    self.merge()
+        with patch.dict(comparison["text"], unique_token_jaccard=0):
+            with self.assertRaisesRegex(ValueError, "missing comparison findings"):
+                self.merge()
+        with patch.dict(self.first, pdf_comparison=None):
+            with self.assertRaisesRegex(ValueError, "missing PDF comparison"):
+                self.merge()
+
+    def test_known_only_and_unmatched_pages_do_not_count_as_clean_or_exact(self):
+        row = next(
+            row for shard in self.shards for row in shard["cases"] if row["arxiv_id"] == "1303.3997"
+        )
+        row.update(metric_findings=["first_page_raster_gross_failure"], oracle_page_count=3)
+        comparison = row["pdf_comparison"]
+        comparison["page_count"].update(pdflatex=3, absolute_delta=1)
+        comparison["all_pages_raster"].update(
+            unmatched_page_count=1, mean_ink_iou_including_unmatched=0.666667
+        )
+        totals = self.merge()["summary"]
+        self.assertEqual(totals["known_only"], 1)
+        self.assertEqual(totals["clean"], 99)
+        self.assertEqual(totals["matching_page_counts"], 99)
+        self.assertEqual(totals["unmatched_pages"], 1)
+
+    def recheck(self):
+        return {
+            "schema_version": 1, "shard_index": 0, "shard_count": 1,
+            "run": dict(self.run, latexd_revision="f" * 40),
+            "cases": [measured(self.cases[0])],
+        }
+
+    def timeout(self):
+        self.first.update(
+            metric_findings=["timed_out"], unexpected_findings=["timed_out"],
+            pdf_comparison=None, render_mode=None,
+        )
+
+    def test_rechecks_preserve_incomplete_initial_measurements_and_provenance(self):
+        self.timeout()
+        result = self.merge(self.recheck())
+        self.assertEqual(result["initial"]["unexpected"], 1)
+        self.assertEqual(result["initial"]["clean"], 99)
+        self.assertEqual(result["initial"]["compared"], 99)
+        self.assertEqual(result["summary"]["clean"], 100)
+        self.assertEqual(result["cases"][0]["latexd_revision"], "f" * 40)
+        original = result["rechecks"][0]["initial"]
+        self.assertEqual(original["latexd_revision"], "a" * 40)
+        self.assertEqual(original["unexpected_findings"], ["timed_out"])
+        self.assertNotIn("text_jaccard", original)
+        self.assertIn("Including rechecks", markdown(result))
+
+    def test_rechecks_cannot_silently_replace_successes_or_change_settings(self):
+        check = self.recheck()
+        with self.assertRaisesRegex(ValueError, "clean case"):
+            self.merge(check)
+        self.timeout()
+        with self.assertRaisesRegex(ValueError, "duplicate recheck"):
+            self.merge(check, check)
+        check["run"]["case_timeout_seconds"] += 1
+        with self.assertRaisesRegex(ValueError, "incompatible recheck"):
+            self.merge(check)
+        self.first["unexpected_findings"] = []
+        with self.assertRaisesRegex(ValueError, "inconsistent verdict"):
+            self.merge()
+
+    def test_command_preserves_initial_gate_failure_after_a_successful_recheck(self):
+        self.timeout()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            inputs = []
+            for i, shard in enumerate(self.shards):
+                path = root / f"shard-{i}.json"
+                write_summary(shard, path)
+                inputs.append(str(path))
+            write_summary(self.recheck(), root / "repeat.json")
+            output = root / "coverage.json"
+            argv = ["aggregate_corpus.py", "--tier", "full", "--output", str(output),
+                    "--recheck", str(root / "repeat.json"), *inputs]
+            with patch.object(sys, "argv", argv), patch("builtins.print"), self.assertRaises(SystemExit) as exit:
+                main()
+            self.assertEqual(exit.exception.code, 1)
+            self.assertEqual(json.loads(output.read_text())["initial"]["unexpected"], 1)
+
+    def test_unknown_dirty_or_mismatched_checkout_is_never_reported_as_clean(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertIsNone(checkout_revision(root, None))
+            self.assertEqual(checkout_revision(root, "b" * 40), "b" * 40)
+            with self.assertRaises(ValueError):
+                checkout_revision(root, "main")
+            (root / ".git").mkdir()
+            head = subprocess.CompletedProcess([], 0, "a" * 40 + "\n")
+            dirty = subprocess.CompletedProcess([], 0, " M Cargo.toml")
+            with (
+                patch("run_suite.shutil.which", return_value="git"),
+                patch("run_suite.subprocess.run", side_effect=[head, dirty, head]),
+            ):
+                self.assertIsNone(checkout_revision(root, None))
+                with self.assertRaisesRegex(ValueError, "does not match"):
+                    checkout_revision(root, "b" * 40)

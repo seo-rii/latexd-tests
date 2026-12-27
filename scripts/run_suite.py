@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import re
 import signal
 import shutil
 import subprocess
@@ -11,7 +13,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from manifest import read_manifest, select_cases, select_shard
+from manifest import FINDINGS, read_manifest, select_cases, select_shard
 from pdf_diff import compare_pdfs, evaluate_pdf_comparison
 
 
@@ -28,6 +30,35 @@ FIDELITY_THRESHOLD_FIELDS = (
     "min_page_ink_iou",
     "min_mean_page_ink_iou",
 )
+REVISION = re.compile("[0-9a-f]{40}")
+
+
+def checkout_revision(root: Path, supplied: str | None) -> str | None:
+    """Record a clean Git checkout or a caller-identified archive, never a branch name."""
+    if supplied is not None and not REVISION.fullmatch(supplied):
+        raise ValueError("revision must be a full lowercase Git commit SHA")
+    if not (root / ".git").exists() or shutil.which("git") is None:
+        return supplied
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True
+    )
+    if head.returncode != 0:
+        return None
+    revision = head.stdout.strip()
+    if supplied is not None and supplied != revision:
+        raise ValueError("supplied revision does not match the checkout")
+    status = subprocess.run(
+        ["git", "--no-optional-locks", "status", "--porcelain"],
+        cwd=root, capture_output=True, text=True,
+    )
+    if status.returncode or status.stdout or not REVISION.fullmatch(revision):
+        return None
+    return revision
+
+
+def manifest_digest(payload: dict[str, object]) -> str:
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def write_summary(report: dict[str, object], output: Path) -> None:
@@ -61,6 +92,7 @@ def write_summary(report: dict[str, object], output: Path) -> None:
                     "expected_render_mode",
                     "pdf_comparison",
                     "metric_findings",
+                    "unexpected_findings",
                 )
             }
         )
@@ -68,6 +100,7 @@ def write_summary(report: dict[str, object], output: Path) -> None:
         json.dumps(
             {
                 "schema_version": 1,
+                "run": report.get("run"),
                 "strict": report.get("strict"),
                 "shard_index": report.get("shard_index"),
                 "shard_count": report.get("shard_count"),
@@ -152,11 +185,23 @@ def read_oracle_case(path: Path, case: dict[str, object]) -> dict[str, object]:
         if report.get(key) != case[key]:
             raise ValueError(f"oracle report does not match the selected {key}")
     findings = report.get("metric_findings")
-    if not isinstance(findings, list) or any(not isinstance(item, str) for item in findings):
-        raise ValueError("oracle metric_findings must be an array of strings")
+    if not isinstance(findings, list) or any(
+        not isinstance(item, str) or item not in FINDINGS for item in findings
+    ):
+        raise ValueError("oracle metric_findings must be an array of recognized findings")
     diagnostics = report.get("internal_diagnostics", [])
     if not isinstance(diagnostics, list) or any(not isinstance(item, str) for item in diagnostics):
         raise ValueError("oracle internal_diagnostics must be an array of strings")
+    for field in ("internal_page_count", "oracle_page_count", "internal_token_count",
+                  "oracle_token_count", "page_count_delta"):
+        if report.get(field) is not None and type(report[field]) is not int:
+            raise ValueError(f"oracle {field} must be an integer")
+    for field in ("common_unique_token_ratio", "normalized_common_unique_token_ratio"):
+        value = report.get(field)
+        if value is not None and (type(value) not in (int, float) or not 0 <= value <= 1):
+            raise ValueError(f"invalid oracle {field}")
+    if report.get("page_count_within_tolerance") is not None and type(report["page_count_within_tolerance"]) is not bool:
+        raise ValueError("invalid oracle page_count_within_tolerance")
     return report
 
 
@@ -203,6 +248,8 @@ def stop_case(process: subprocess.Popen[bytes]) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run latexd against the external paper corpus.")
     parser.add_argument("--latexd", type=Path, required=True)
+    parser.add_argument("--latexd-revision", help="full latexd commit SHA for a Git archive")
+    parser.add_argument("--suite-revision", help="full suite commit SHA for a Git archive")
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--corpus", type=Path, default=DEFAULT_CORPUS)
     parser.add_argument("--report-dir", type=Path, default=DEFAULT_REPORTS)
@@ -236,6 +283,15 @@ def main() -> None:
     payload = read_manifest(args.manifest)
     selected = select_cases(payload, args.tier, set(args.case))
     selected = select_shard(selected, args.shard_index, args.shard_count)
+    run = {
+        "latexd_revision": checkout_revision(latexd, args.latexd_revision),
+        "suite_revision": checkout_revision(ROOT, args.suite_revision),
+        "manifest_sha256": manifest_digest(payload),
+        "tier": args.tier,
+        "case_timeout_seconds": args.case_timeout,
+        "memory_limit_mib": args.memory_limit_mib if sys.platform != "win32" else None,
+        "raster_dpi": args.raster_dpi,
+    }
     args.report_dir.mkdir(parents=True, exist_ok=True)
     if not args.no_fetch:
         command = [
@@ -368,6 +424,10 @@ def main() -> None:
                 "internal_diagnostics": [],
             }
         else:
+            # Only comparison data computed by the harness may enter summary.json,
+            # including when a failed render skipped the PDF comparison.
+            for key in ("pdf_comparison", "render_mode", "expected_render_mode"):
+                case_report.pop(key, None)
             if "build_failed" not in case_report["metric_findings"]:
                 try:
                     case_report = evaluate_case_fidelity(
@@ -392,15 +452,21 @@ def main() -> None:
                         f"mean_ink_iou={raster['mean_ink_iou']:.3f} "
                         f"min_ink_iou={raster['min_ink_iou']:.3f}"
                     )
-        for metadata_field in ("field", "primary_category", "fidelity_profile"):
-            if metadata_field in case:
-                case_report[metadata_field] = case[metadata_field]
-        reports.append(case_report)
+        for field in ("title", "license", "field", "primary_category", "fidelity_profile"):
+            case_report[field] = case.get(field)
         unexpected = unexpected_findings(case, case_report)
+        case_report["unexpected_findings"] = sorted(unexpected)
+        reports.append(case_report)
         if unexpected:
             failures.append(f"{arxiv_id}: {', '.join(sorted(unexpected))}")
 
+    # A long sweep may outlive the checkout it started from. A local dirty
+    # run remains useful on its own, but cannot identify a reproducible shard.
+    for key, root in (("latexd_revision", latexd), ("suite_revision", ROOT)):
+        if run[key] is not None and (root / ".git").exists() and checkout_revision(root, None) != run[key]:
+            run[key] = None
     report = {
+        "run": run,
         "strict": False,
         "shard_index": args.shard_index,
         "shard_count": args.shard_count,

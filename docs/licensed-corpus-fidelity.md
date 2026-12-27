@@ -44,6 +44,20 @@ IoU across common pages. Page-count delta is reported separately, so extra or
 missing pages cannot be hidden by comparing only the shared prefix. These are
 low-resolution gross-layout metrics, not pixel-equivalence claims.
 
+`unmatched_page_count` is the absolute page-count difference.
+`mean_ink_iou_including_unmatched` divides the sum of the common pages' IoUs
+by the larger page count. For example, two perfectly matching pages followed by
+a missing third page give a mean of 1.0 over the common pages and 0.666667 over
+all page indices. The original calibrated gates still use the common-page
+mean. The new measurement exposes drift in the tail without recalibrating the
+existing thresholds.
+
+Each invocation writes PGM files in a fresh temporary directory. The comparison
+checks for contiguous page numbers starting at one, verifies counts against
+`pdfinfo` and decodes one pair at a time. It also decodes unmatched tail pages
+so an incomplete raster fails evaluation. Page dimensions use top-left
+alignment and white padding. A page with no ink on either side has IoU zero.
+
 ## Render modes
 
 The runner reads the internal Document IR and classifies its top-level blocks:
@@ -55,6 +69,55 @@ The runner reads the internal Document IR and classifies its top-level blocks:
 This prevents a high-fidelity PDF passthrough case from being presented as
 evidence of semantic layout fidelity. A case may set `expected_render_mode`; a
 mismatch adds `render_mode_mismatch` and fails unless explicitly allowed.
+
+## Combining shards and rechecks
+
+Run `scripts/aggregate_corpus.py` on the runner's metrics-only summary files.
+The command needs neither Poppler nor local paper files. Supply one summary
+from a complete unsharded run or every shard of one tier. The inputs must
+identify the same manifest, suite commit, latexd commit, raster DPI and resource
+limits. The command checks each paper's ID, version and position in the
+deterministic partition. It checks page counts, raster indices, IoU summaries
+and comparison gates before counting a measured PDF.
+
+Use a clean Git checkout for each repository. For exported trees without Git
+metadata, provide the exact 40-character lowercase commit IDs to
+`run_suite.py` using `--suite-revision` and `--latexd-revision` as needed.
+These are caller declarations for archives. A missing or dirty checkout can
+still run local tests, but summaries without revision metadata cannot be
+aggregated. The manifest digest covers the parsed manifest with sorted keys,
+so line endings and indentation do not affect it.
+
+After a full run, repeat one or more cases with findings in a separate
+directory. Use the original tier, suite revision, manifest and limits. The
+latexd revision may change. For example, for a failed full-tier paper run
+
+```bash
+python3 scripts/run_suite.py --latexd ../latexd --tier full \
+  --case hep-ph/0603175 --report-dir artifacts/repeat
+python3 scripts/aggregate_corpus.py --tier full \
+  --output artifacts/coverage.json --recheck artifacts/repeat/summary.json \
+  artifacts/shard-*/summary.json
+```
+
+The output includes initial totals, totals including rechecks, per-mode
+totals, per-case latexd revisions and both results for each rechecked case.
+Each paper may be rechecked once in one aggregate. A recheck cannot fill a
+missing shard or replace a clean case. The initial result and any recheck
+failure both count toward the command's exit status. A mixed result cannot
+certify a new commit. Run the full tier on that commit to do so.
+
+The `clean` count requires a PDF comparison with no findings. `known_only`
+counts cases with only reviewed findings, and `unexpected` counts cases
+with new findings. All three groups contribute to `checked`. Only actual
+comparisons contribute to `compared`, per-mode totals, page matches and
+medians. Median IoUs give each compared paper equal weight. Exact page counts
+do not imply that lines or glyphs match.
+
+Smoke CI checks its sole shard in the licensed job. Full CI downloads the
+ten metrics artifacts into separate directories and writes the combined
+coverage artifact even when the complete set reports new findings. Missing
+or inconsistent inputs fail validation.
 
 ## Calibrated gates
 

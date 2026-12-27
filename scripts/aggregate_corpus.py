@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""Check a complete licensed tier and combine its metrics without reading paper files."""
+from __future__ import annotations
+
+import argparse
+import json
+import statistics
+from pathlib import Path
+
+from manifest import FINDINGS, RENDER_MODES, read_manifest, select_cases, select_shard
+from pdf_diff import evaluate_pdf_comparison
+from run_suite import DEFAULT_MANIFEST, REVISION, manifest_digest
+
+
+def require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ValueError(message)
+
+
+def ratio(value: object) -> float:
+    require(type(value) in (int, float) and 0 <= value <= 1, "invalid metric ratio")
+    return float(value)
+
+
+def require_positive(value: object) -> None:
+    require(type(value) is int and value > 0, "expected a positive integer")
+
+
+def checked_case(case: dict, report: dict, run: dict) -> dict:
+    """Only copy validated identifiers, enumerated findings and numeric metrics."""
+    name = case["arxiv_id"]
+    require(
+        (name, case["version"]) == (report["arxiv_id"], report["version"]),
+        f"wrong paper or version at {name}",
+    )
+    findings = report["metric_findings"]
+    require(isinstance(findings, list) and set(findings) <= FINDINGS, f"{name}: invalid findings")
+    unexpected = set(findings) - (set(case.get("allowed_findings", [])) - {"process_failed"})
+    # Only the runner has raw diagnostics for an allowed build failure. Preserve
+    # its fingerprint change verdict without putting diagnostics into this file.
+    if "build_failed" in findings and "build_failure_fingerprint_changed" in report["unexpected_findings"]:
+        unexpected.add("build_failure_fingerprint_changed")
+    require(report["unexpected_findings"] == sorted(unexpected), f"{name}: inconsistent verdict")
+    row = {
+        "arxiv_id": name,
+        "version": case["version"],
+        "field": case.get("field"),
+        "latexd_revision": run["latexd_revision"],
+        "metric_findings": sorted(set(findings)),
+        "unexpected_findings": sorted(unexpected),
+    }
+    comparison = report["pdf_comparison"]
+    incomplete = {
+        "process_failed", "resource_exhausted", "timed_out", "build_failed",
+        "fidelity_evaluation_failed",
+    }
+    if set(findings) & incomplete:
+        require(comparison is None, f"{name}: unexpected metrics for an incomplete run")
+        return row
+    require(isinstance(comparison, dict), f"{name}: missing PDF comparison")
+    mode = report["render_mode"]
+    require(mode in RENDER_MODES, f"{name}: invalid render mode")
+    actual = report["internal_page_count"]
+    reference = report["oracle_page_count"]
+    require_positive(actual)
+    require_positive(reference)
+    counts = comparison["page_count"]
+    require(
+        counts["latexd"] == actual and counts["pdflatex"] == reference
+        and counts["absolute_delta"] == abs(actual - reference),
+        f"{name}: inconsistent page counts",
+    )
+    raster = comparison["all_pages_raster"]
+    common = min(actual, reference)
+    pages = raster["pages"]
+    require(
+        raster["dpi"] == run["raster_dpi"] and raster["common_page_count"] == common
+        and len(pages) == common
+        and all(p["page_number"] == i for i, p in enumerate(pages, 1)),
+        f"{name}: invalid raster coverage",
+    )
+    ious = [ratio(page["ink_iou"]) for page in pages]
+    mean = round(statistics.fmean(ious), 6)
+    penalized = round(sum(ious) / max(actual, reference), 6)
+    require(
+        mean == raster["mean_ink_iou"] and min(ious) == raster["min_ink_iou"]
+        and raster["unmatched_page_count"] == abs(actual - reference)
+        and raster["mean_ink_iou_including_unmatched"] == penalized,
+        f"{name}: inconsistent raster metrics",
+    )
+    gates = set(evaluate_pdf_comparison(comparison, case))
+    if "page_count_delta_exceeded" in gates:
+        gates.remove("page_count_delta_exceeded")
+        gates.add("page_count_out_of_tolerance")
+    if case.get("expected_render_mode", mode) != mode:
+        gates.add("render_mode_mismatch")
+    require(gates <= set(findings), f"{name}: missing comparison findings")
+    text = comparison["text"]
+    row.update(
+        render_mode=mode, internal_page_count=actual, oracle_page_count=reference,
+        common_pages=common, unmatched_pages=abs(actual - reference),
+        mean_ink_iou=mean, mean_ink_iou_including_unmatched=penalized,
+        text_recall=ratio(text["pdflatex_unique_token_coverage"]),
+        text_precision=ratio(text["latexd_unique_token_coverage"]),
+        text_jaccard=ratio(text["unique_token_jaccard"]),
+    )
+    return row
+
+
+def totals(rows: list[dict]) -> dict:
+    measured = [row for row in rows if "common_pages" in row]
+    result = {
+        "checked": len(rows),
+        "compared": len(measured),
+        "clean": sum(not row["metric_findings"] for row in measured),
+        "known_only": sum(bool(row["metric_findings"]) and not row["unexpected_findings"] for row in rows),
+        "unexpected": sum(bool(row["unexpected_findings"]) for row in rows),
+        "matching_page_counts": sum(row["unmatched_pages"] == 0 for row in measured),
+        "common_pages": sum(row["common_pages"] for row in measured),
+        "unmatched_pages": sum(row["unmatched_pages"] for row in measured),
+    }
+    for key in ("text_jaccard", "mean_ink_iou", "mean_ink_iou_including_unmatched"):
+        result[f"median_{key}"] = statistics.median(row[key] for row in measured) if measured else None
+    return result
+
+
+def aggregate(manifest: dict, tier: str, shards: list[dict], rechecks: list[dict]) -> dict:
+    """A recheck can annotate a complete run, never fill a missing shard."""
+    cases = select_cases(manifest, tier, set())
+    digest = manifest_digest(manifest)
+    require(bool(shards), "no shards supplied")
+    run = shards[0]["run"]
+    require(isinstance(run, dict), "missing run metadata")
+    for key in ("latexd_revision", "suite_revision"):
+        require(isinstance(run[key], str) and REVISION.fullmatch(run[key]), f"invalid {key}")
+    require(run["tier"] == tier and run["manifest_sha256"] == digest, "tier or manifest mismatch")
+    for key in ("case_timeout_seconds", "raster_dpi"):
+        require_positive(run[key])
+    if run["memory_limit_mib"] is not None:
+        require_positive(run["memory_limit_mib"])
+    ordered = [None] * len(cases)
+    for shard in shards:
+        require(shard["schema_version"] == 1 and shard["run"] == run, "incompatible shard settings")
+        index = shard["shard_index"]
+        count = shard["shard_count"]
+        require(count == len(shards), "incomplete shard set")
+        expected = select_shard(cases, index, count)
+        require(ordered[index] is None, "duplicate shard")
+        require(len(shard["cases"]) == len(expected), "incomplete shard")
+        ordered[index::count] = [
+            checked_case(case, report, run)
+            for case, report in zip(expected, shard["cases"], strict=True)
+        ]
+
+    rows = ordered.copy()
+    positions = {(c["arxiv_id"], c["version"]): i for i, c in enumerate(cases)}
+    history = []
+    for repeat in rechecks:
+        revision = repeat["run"]["latexd_revision"]
+        require(isinstance(revision, str) and REVISION.fullmatch(revision), "invalid recheck revision")
+        require(
+            repeat["schema_version"] == 1 and repeat["shard_index"] == 0
+            and repeat["shard_count"] == 1 and repeat["cases"]
+            and repeat["run"] == {**run, "latexd_revision": revision},
+            "incompatible recheck settings",
+        )
+        for report in repeat["cases"]:
+            i = positions.get((report["arxiv_id"], report["version"]))
+            require(i is not None, "recheck not in this tier")
+            require(rows[i] is ordered[i], "duplicate recheck")
+            require(bool(ordered[i]["metric_findings"]), "recheck of a clean case")
+            rows[i] = checked_case(cases[i], report, repeat["run"])
+            history.append({"initial": ordered[i], "recheck": rows[i]})
+    return {
+        "schema_version": 1,
+        "tier": tier,
+        "manifest_sha256": digest,
+        "suite_revision": run["suite_revision"],
+        "initial_latexd_revision": run["latexd_revision"],
+        "raster_dpi": run["raster_dpi"],
+        "case_timeout_seconds": run["case_timeout_seconds"],
+        "memory_limit_mib": run["memory_limit_mib"],
+        "initial": totals(ordered),
+        "summary": totals(rows),
+        "by_render_mode": {
+            mode: totals([r for r in rows if r.get("render_mode") == mode])
+            for mode in sorted(RENDER_MODES)
+        },
+        "cases": rows,
+        "rechecks": history,
+    }
+
+
+def markdown(result: dict) -> str:
+    lines = [
+        f"## Licensed corpus ({result['tier']})",
+        "",
+        f"Initial latexd commit `{result['initial_latexd_revision']}`",
+        "",
+        "| Scope | Cases | PDFs compared | Clean | Known only | Unexpected | Exact page count | Common pages | Unmatched pages |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    groups = {"Initial": result["initial"]}
+    if result["rechecks"]:
+        groups["Including rechecks"] = result["summary"]
+    for label, entry in {**groups, **result["by_render_mode"]}.items():
+        lines.append(
+            f"| {label} | {entry['checked']} | {entry['compared']} | {entry['clean']} "
+            f"| {entry['known_only']} | {entry['unexpected']} | {entry['matching_page_counts']} "
+            f"| {entry['common_pages']} | {entry['unmatched_pages']} |"
+        )
+    lines.extend(["", "Mode rows cover compared PDFs only and include any rechecks.", ""])
+    for change in result["rechecks"]:
+        updated = change["recheck"]
+        lines.append(f"- Rechecked {updated['arxiv_id']}{updated['version']} at `{updated['latexd_revision']}`")
+    for case in result["cases"]:
+        if case["unexpected_findings"]:
+            lines.append(f"- {case['arxiv_id']}{case['version']} failed with {', '.join(case['unexpected_findings'])}")
+    return "\n".join(lines) + "\n"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
+    parser.add_argument("--tier", required=True, choices=("full", "smoke"))
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--recheck", type=Path, action="append", default=[])
+    parser.add_argument("summaries", type=Path, nargs="+")
+    args = parser.parse_args()
+    if args.output.resolve() in {
+        path.resolve() for path in [args.manifest, *args.summaries, *args.recheck]
+    }:
+        parser.error("--output must differ from the manifest and input summaries")
+    try:
+        result = aggregate(
+            read_manifest(args.manifest), args.tier,
+            [json.loads(p.read_text(encoding="utf-8")) for p in args.summaries],
+            [json.loads(p.read_text(encoding="utf-8")) for p in args.recheck],
+        )
+    except (KeyError, TypeError, ValueError, OSError) as error:
+        parser.error(f"invalid corpus inputs ({error})")
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    print(markdown(result), end="")
+    if result["initial"]["unexpected"] or result["summary"]["unexpected"]:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

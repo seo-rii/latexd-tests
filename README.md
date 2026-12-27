@@ -53,8 +53,25 @@ python3 scripts/run_suite.py \
   --latexd ../latexd \
   --tier full \
   --shard-index 0 \
-  --shard-count 10
+  --shard-count 10 \
+  --report-dir artifacts/shard-0
 ```
+
+Repeat for indices 1 through 9, giving each shard its own report directory.
+Use clean checkouts of both repositories. Combine the ten summaries and check
+the full manifest with
+
+```bash
+python3 scripts/aggregate_corpus.py --tier full \
+  --output artifacts/coverage.json artifacts/shard-*/summary.json
+```
+
+The report separates clean cases, known limitations and new findings. It
+counts exact page matches and unmatched pages, and groups measured PDFs by
+render mode. An explicit `--recheck` can annotate a previous finding while
+preserving the original result, commit and exit status. See the
+[coverage contract](./docs/licensed-corpus-fidelity.md#combining-shards-and-rechecks)
+for archive inputs and reruns.
 
 Downloads default to
 `~/.cache/latexd-tests/corpus`; override this with `--corpus`. The harness
@@ -129,7 +146,9 @@ measurement contract and fidelity caveat.
 This repository runs harness and component-diff checks on pushes and pull
 requests. Trusted pushes run the ten-paper licensed smoke corpus. Scheduled
 runs execute all 100 papers as ten stable shards, with at most two corpus jobs
-fetching from arXiv concurrently. `workflow_dispatch` can select either corpus
+fetching from arXiv concurrently. Full runs publish a metrics-only
+`licensed-corpus-full-coverage` artifact and check completeness across shards.
+`workflow_dispatch` can select either corpus
 tier. The repository also accepts a `latexd-push` `repository_dispatch` event
 for installations that provide a cross-repository GitHub App or fine-grained
 token.

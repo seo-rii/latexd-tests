@@ -93,3 +93,45 @@ jobs:
           path: ${{ runner.temp }}/latexd-tests-report/summary.json
           if-no-files-found: ignore
           retention-days: 14
+
+      - name: Check smoke coverage
+        if: always() && inputs.tier == 'smoke'
+        run: |
+          python3 suite/scripts/aggregate_corpus.py --tier smoke \
+            --output "$RUNNER_TEMP/smoke-coverage.json" \
+            "$RUNNER_TEMP/latexd-tests-report/summary.json" >> "$GITHUB_STEP_SUMMARY"
+
+  full-coverage:
+    name: Full licensed corpus coverage
+    needs: licensed-corpus
+    if: always() && !cancelled() && inputs.tier == 'full'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: seo-rii/latexd-tests
+          ref: ${{ inputs.suite_ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: licensed-corpus-full-*-summary
+          path: ${{ runner.temp }}/shards
+
+      - name: Check the complete tier
+        run: |
+          python3 scripts/aggregate_corpus.py --tier full \
+            --output "$RUNNER_TEMP/coverage.json" \
+            "$RUNNER_TEMP"/shards/*/summary.json >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: licensed-corpus-full-coverage
+          path: ${{ runner.temp }}/coverage.json
+          if-no-files-found: error
+          retention-days: 14
