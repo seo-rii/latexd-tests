@@ -57,10 +57,6 @@ def normalized_pdf_tokens(pdf: Path) -> list[str]:
     return TOKEN.findall(_normalized_text(pdf))
 
 
-def _tokens_by_page(pdf: Path) -> list[list[str]]:
-    return _split_pages(_normalized_text(pdf))
-
-
 def _split_pages(text: str) -> list[list[str]]:
     # Leave excess separators in the last string. They remain token boundaries
     # for global metrics, and the page limit prevents an oversized alignment.

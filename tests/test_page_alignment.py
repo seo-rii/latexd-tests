@@ -124,10 +124,10 @@ class PageAlignmentTests(unittest.TestCase):
         )
 
     def test_blank_last_page_and_malformed_page_boundaries_keep_global_metrics(self):
-        from pdf_diff import _tokens_by_page, normalized_pdf_tokens
+        from pdf_diff import _normalized_text, _split_pages, normalized_pdf_tokens
 
         for text, page_count in (("Été ﬁne\n\f\f", 2), ("\fÉté ﬁne\n\f", 2), ("Été ﬁne", 1)):
             with patch("pdf_diff.run_pdf_tool", return_value=text.encode()):
-                pages = _tokens_by_page(Path("paper.pdf"))
+                pages = _split_pages(_normalized_text(Path("paper.pdf")))
                 self.assertEqual(len(pages), page_count)
                 self.assertEqual([t for page in pages for t in page], normalized_pdf_tokens(Path("paper.pdf")))
