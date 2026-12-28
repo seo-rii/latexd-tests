@@ -121,10 +121,12 @@ The runner reads pinned archives from `--corpus` (the fetcher's `--output`),
 checks each SHA-256, and extracts one temporary project at a time. Set
 `--expected-sha256` to require a specific decompressed WASI module digest.
 Use `--expected-viewer-sha256` to pin the frontend separately. The reported
-`viewer_sha256` covers the fetched HTML, JavaScript and CSS, hashing a sorted
-JSON array of deployment-relative URL and SHA-256 pairs.
+`viewer_sha256` covers fetched HTML, JavaScript, CSS and auxiliary WebAssembly
+outside `wasi/`. It hashes a sorted JSON array of deployment-relative URL
+and SHA-256 pairs.
 
-The runner caches the viewer assets at startup. Each import uses a fresh
+At startup the runner imports an owned one-page PDF wrapper to cache lazy
+decoder assets before opening any corpus project. Each import uses a fresh
 offline context with service workers and WebSockets blocked. Only cached
 GETs can be replayed, including after a compiler worker restart. The runner
 records automatic entry selection separately and retries a different pinned
@@ -165,6 +167,41 @@ Set `LATEXD_BROWSER_VIEWER=../latexd/web/apps/viewer` when running
 `python3 -m unittest discover -s tests` to exercise the local build with
 the repository's own fixtures, including an intentional compile failure.
 
+### Verify the PDF wrapper
+
+The default browser check for `1412.6980v9` requires all 15 sheets.
+The worker scrolls to each one, waits for the SVG to mount and checks for
+one visible, decodable Letter image covering the sheet. `included_images`
+counts those images. The general three-page sample stays in `painted_pages`.
+
+After fetching the pinned sources, use Poppler's `pdfinfo` and `pdftoppm`
+for a stricter check of both outputs before and after one keyboard edit.
+
+```bash
+python3 scripts/run_browser_suite.py --tier full --case 1412.6980 \
+  --verify-included-pdf --require-automatic --output artifacts/wrapper.json
+```
+
+The worker captures every SVG at one CSS pixel per PDF point and clicks
+**Download PDF**. It then replaces the wrapper's `pages=1-last` selection
+with `pages={3,3-last}`. This changes the second visible sheet from page 2
+to a new occurrence of page 3. The viewer must record a fresh revision
+and a visible edit sample. The worker repeats the captures and download
+for all 14 sheets in the new sequence. Both builds must have zero compiler,
+asset and page-renderer diagnostics.
+
+The reference is the single PDF inside the SHA-256-verified source archive.
+Poppler checks page counts and renders the reference and both downloads
+at 72 dpi. The runner maps centered Letter content on Letter or A4 sheets
+to a common grid of four-point cells. It compares ink below grayscale 240
+in each screenshot and downloaded page against every source page.
+The intended source page must have cosine similarity at least 0.80,
+beat every other page by at least 0.03 and have an area-adjusted ink ratio
+between 0.60 and 1.40. Blank, missing and reordered sheets fail.
+The report records four lists of page numbers, scores and verdicts under
+`included_pdf`. All screenshots, rasters and downloads are temporary.
+The check returns nonzero on any failure even with a baseline.
+
 ### Optional edit-to-visible measurements
 
 `--visible-edits N` adds 1–10 sequential keyboard edits per project after
@@ -175,7 +212,14 @@ python3 scripts/run_browser_suite.py --tier smoke --visible-edits 2 \
   --require-automatic --output artifacts/edits.json
 ```
 
-Before typing, the worker looks for a 4–24 letter ASCII word on the first,
+For `1412.6980v9`, `--visible-edits 1` runs the same Poppler check and
+range edit described above, once even if both flags are set. Its row has
+`edit_kind: pdf_range`. The report also splits latency by `word` and
+`pdf_range` in `summary.edit_to_visible_by_kind`. The standalone
+`--verify-included-pdf` check records `range_samples` and accepts at most
+one edit. Runs requesting more than one edit use the word workload.
+
+For the word workload the worker looks for a 4–24 letter ASCII word on the first,
 middle and last pages in order. If these have no eligible text, it checks
 pages two and three, the penultimate page and the two quarter points.
 It skips duplicates and checks at most 32 candidates per page. The selected
@@ -211,8 +255,8 @@ projects. Looking beyond the three sampled pages found a word on
 page two of `2006.11239`. A full rerun verified all 100 imports and 99
 visible edits. The command exited nonzero for `1412.6980`, a PDF wrapper
 with no selectable source word. The native renderer included 15 pages
-there and the browser emitted one. Import success alone does not establish
-faithful content or layout.
+there and the browser emitted one. The current runner rejects that one-page
+output during import and measures the range edit on compatible builds.
 
 To repeat the edit workload against these assets, fetch the full source
 tier first, then run the following from this repository. A newer deployment

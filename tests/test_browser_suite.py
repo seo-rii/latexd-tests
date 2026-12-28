@@ -252,12 +252,14 @@ class BrowserSuiteTests(unittest.TestCase):
                 stop_worker(worker, force=False)
 
     @unittest.skipUnless(os.environ.get("LATEXD_BROWSER_VIEWER"), "requires Chromium")
-    def test_hollow_svg_cannot_pass_and_frontend_hash_covers_scripts_and_css(self):
+    def test_hollow_svg_cannot_pass_and_frontend_hash_covers_lazy_modules(self):
         viewer = Path(os.environ["LATEXD_BROWSER_VIEWER"]).resolve()
         with tempfile.TemporaryDirectory() as directory:
             build = Path(directory)
             (build / "wasi").mkdir()
             (build / "wasi/test.wasm").write_bytes(b"test module")
+            (build / "decoder.mjs").write_text('export default fetch("decoder.wasm");', encoding="ascii")
+            (build / "decoder.wasm").write_bytes(b"test decoder")
             project = build / "project"
             project.mkdir()
             (project / "main.tex").write_text("sample", encoding="ascii")
@@ -285,7 +287,8 @@ class BrowserSuiteTests(unittest.TestCase):
             """, encoding="ascii")
             (build / "preview.js").write_text("""
                 const preview = document.querySelector("[data-page-ids]");
-                fetch("wasi/test.wasm").then(() => preview.dataset.buildRevision = "1");
+                Promise.all([fetch("wasi/test.wasm"), import("./decoder.mjs").then(m => m.default)])
+                  .then(() => preview.dataset.buildRevision = "1");
                 document.querySelector("input").onchange = () => {
                   const blob = new Blob(["%PDF-", "a".repeat(300), "%%EOF"], { type: "application/pdf" });
                   preview.querySelector("a").href = URL.createObjectURL(blob);
@@ -301,7 +304,7 @@ class BrowserSuiteTests(unittest.TestCase):
                 try:
                     files = [
                         [url, hashlib.sha256((build / (url or "index.html")).read_bytes()).hexdigest()]
-                        for url in ("", "preview.js", "style.css")
+                        for url in ("", "decoder.mjs", "decoder.wasm", "preview.js", "style.css")
                     ]
                     encoded = json.dumps(files, separators=(",", ":")).encode()
                     self.assertEqual(boot["viewer_sha256"], hashlib.sha256(encoded).hexdigest())
@@ -366,7 +369,8 @@ class WorkerDeadlineTests(unittest.TestCase):
         self.args = SimpleNamespace(
             output=root / "browser.json", baseline=None, expected_sha256=None, tier="full",
             case=[], failed_only=False, case_timeout=0.4, latexd=root, build=None, url=None,
-            strict=True, require_automatic=False, corpus=root, expected_viewer_sha256=None, visible_edits=0,
+            strict=True, require_automatic=False, corpus=root, expected_viewer_sha256=None,
+            verify_included_pdf=False, visible_edits=0,
         )
         self.boot = {
             "sha": "a" * 64, "viewer_sha256": "c" * 64,

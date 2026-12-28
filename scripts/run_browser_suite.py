@@ -13,6 +13,7 @@ from pathlib import Path
 from queue import Empty, Queue
 from threading import Thread
 
+from browser_pdf import verify_wrapper, wrapper_pages
 from fetch_corpus import DEFAULT_MANIFEST, DEFAULT_OUTPUT, ROOT, safe_extract, sha256
 from manifest import SHA256, read_manifest, select_cases
 from run_suite import manifest_digest, stop_case
@@ -31,6 +32,11 @@ EDIT_FAILURES = {"no_target", "ambiguous", "excluded", "not_visible", "timeout",
 
 
 def known_failure(stage, category, edits):
+    if stage == "included_pdf":
+        return category in {
+            "page_count", "image", "raster", "preview", "export", "timeout", "other", "diagnostics",
+            "range_target", "range_excluded", "range_visibility", "edited_export", "edited_preview",
+        }
     if stage == "edit":
         return edits > 0 and category in EDIT_FAILURES
     return stage in STAGES and category in FAILURES
@@ -93,6 +99,10 @@ def select_projects(manifest, tier, ids, baseline, failed_only, edits=0):
         category = row.get("reason", row.get("category"))
         if not row["ok"] and not known_failure(row.get("stage"), category, edits):
             raise ValueError(f"invalid baseline failure for {key}")
+        if "range_samples" in row:
+            if edits or row.get("edit_kind") != "pdf_range":
+                raise ValueError("invalid standalone range edit")
+            check_samples(row["range_samples"], 1, None if row["ok"] else row["stage"])
         if edits or "samples" in row:
             check_samples(row.get("samples", []), edits, None if row["ok"] else row["stage"])
         previous[key] = dict(row, category=category, legacy="manifest_sha256" not in baseline)
@@ -332,7 +342,7 @@ def inspect_project(worker, message, timeout):
         }
 
 
-def measure(worker, corpus, project, timeout=CASE_TIMEOUT, edits=0):
+def measure(worker, corpus, project, timeout=CASE_TIMEOUT, edits=0, verify_included_pdf=False):
     key = project["arxiv_id"]
     archive = corpus / "raw" / f"{key}{project['version']}.src"
     if not archive.is_file():
@@ -348,8 +358,58 @@ def measure(worker, corpus, project, timeout=CASE_TIMEOUT, edits=0):
         message = {"folder": str(folder), "entry": project["toplevel"]}
         if edits:
             message["edits"] = edits
+        included = wrapper_pages(project)
+        proof = included and (verify_included_pdf or edits == 1)
+        if included:
+            message["includedPages"] = included
+            if proof:
+                message["proof"] = directory
+                (Path(directory) / "edited").mkdir()
         result = inspect_project(worker, message, timeout)
-    return case_metrics(project, result, edits)
+        row = case_metrics(project, result, 1 if proof else edits)
+        if included and row["ok"]:
+            if row["pages"] != included:
+                row.update(ok=False, stage="included_pdf", category="page_count")
+            elif type(result.get("included_images")) is not int or result["included_images"] != included:
+                row.update(ok=False, stage="included_pdf", category="image")
+            else:
+                row["included_images"] = result["included_images"]
+        if proof:
+            row["edit_kind"] = "pdf_range"
+            if row["ok"]:
+                check_wrapper(row, result, folder, Path(directory), included)
+            if not row["ok"]:
+                row["samples"] = []
+            if not edits:
+                row["range_samples"] = row.pop("samples")
+    return row
+
+
+def check_wrapper(row, result, folder, directory, included):
+    pages, size = result.get("edited_pages"), result.get("edited_pdf_bytes")
+    if type(pages) is not int or pages != included - 1 or type(size) is not int or size <= 256:
+        raise ValueError("incomplete PDF range edit")
+    diagnostics = result.get("edited_diagnostics")
+    if type(diagnostics) is not int or diagnostics < 0:
+        raise ValueError("invalid edited diagnostics count")
+    row["edited_diagnostics"] = diagnostics
+    if row["diagnostics"] or diagnostics:
+        row.update(ok=False, stage="included_pdf", category="diagnostics")
+        return
+    if type(result.get("edited_images")) is not int or result["edited_images"] != pages:
+        row.update(ok=False, stage="included_pdf", category="image")
+        return
+    row.update(edited_pages=pages, edited_pdf_bytes=size, edited_images=result["edited_images"])
+    try:
+        scores = verify_wrapper(folder, directory, included, row["pdf_bytes"], size)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        row.update(ok=False, stage="included_pdf", category="raster")
+        return
+    row["included_pdf"] = scores
+    for lane, pages in scores.items():
+        if not all(page["ok"] for page in pages):
+            row.update(ok=False, stage="included_pdf", category=lane)
+            break
 
 
 def run(args):
@@ -361,6 +421,10 @@ def run(args):
         baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
     edits = args.visible_edits
     projects, previous = select_projects(manifest, args.tier, args.case, baseline, args.failed_only, edits)
+    if args.verify_included_pdf and not any(wrapper_pages(project) for project in projects):
+        raise ValueError("--verify-included-pdf requires the pinned full-tier PDF wrapper")
+    if args.verify_included_pdf and edits > 1:
+        raise ValueError("--verify-included-pdf exercises one range edit")
     viewer = args.latexd.resolve() / "web" / "apps" / "viewer"
     build = args.build or viewer / "build"
     config = {
@@ -378,6 +442,8 @@ def run(args):
             "selected": len(projects),
             "cases": [],
         }
+        if args.verify_included_pdf:
+            report["verify_included_pdf"] = True
         if edits:
             report["visible_edits"] = edits
         print(f"Chromium {boot['browser']}, WASI {boot['sha']}, viewer {boot['viewer_sha256']}", flush=True)
@@ -386,13 +452,19 @@ def run(args):
                 worker, replacement = start_worker(config, boot["sha"], boot["viewer_sha256"])
                 if replacement != boot:
                     raise ValueError("browser configuration changed after restart")
-            row = measure(worker, args.corpus, project, args.case_timeout, edits)
+            row = measure(worker, args.corpus, project, args.case_timeout, edits, args.verify_included_pdf)
             if row.get("stage") == "worker":
                 worker = None
             report["cases"].append(row)
             summary = compare(report["cases"], previous)
             if edits:
                 summary["edit_to_visible"] = edit_summary(report["cases"], edits)
+                if any(row.get("edit_kind") == "pdf_range" for row in report["cases"]):
+                    summary["edit_to_visible_by_kind"] = {
+                        kind: edit_summary([row for row in report["cases"]
+                                            if row.get("edit_kind", "word") == kind], edits)
+                        for kind in ("word", "pdf_range")
+                    }
             report["summary"] = summary
             temporary = args.output.with_suffix(args.output.suffix + ".tmp")
             temporary.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -406,7 +478,8 @@ def run(args):
     if worker is not None:
         stop_worker(worker, force=False)
     print(json.dumps(summary))
-    return failed(summary, args.strict or baseline is None or edits > 0, args.require_automatic)
+    strict = args.strict or baseline is None or edits > 0 or args.verify_included_pdf
+    return failed(summary, strict, args.require_automatic)
 
 
 def main():
@@ -422,6 +495,10 @@ def main():
     parser.add_argument(
         "--visible-edits", type=int, default=0, choices=range(1, 11), metavar="N",
         help="Require 1 to 10 sequential visible edits per project after import (default off)",
+    )
+    parser.add_argument(
+        "--verify-included-pdf", action="store_true",
+        help="Check wrapper preview and PDF against source with Poppler before and after a range edit",
     )
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--url", help="Published viewer base URL")

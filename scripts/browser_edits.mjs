@@ -33,6 +33,19 @@ function markerVisible(preview, marker) {
   return false;
 }
 
+// Both edit workloads require the same fresh, visible WASI revision.
+export async function editSample(page, preview, revision, i) {
+  await page.waitForFunction(() => !window.latexdPreviewLatency().pending, null, { timeout: 32000 });
+  const trace = await page.evaluate(() => window.latexdPreviewLatency());
+  const sample = trace.samples[i];
+  if (trace.samples.length !== i + 1 || Object.values(trace.excluded).some(Boolean)
+      || sample.mode !== "wasi" || sample.inputs !== 1 || sample.revision <= revision
+      || sample.revision !== Number(await preview.getAttribute("data-build-revision"))) return null;
+  const times = [sample.editToSubmitMs, sample.submitToCommitMs,
+    sample.commitToVisibleMs, sample.editToVisibleMs];
+  return [sample.revision, ...times.map(value => Math.round(value * 1000))];
+}
+
 export async function measureEdits(page, preview, entry, count, samples) {
   const editor = page.locator("textarea");
   const pages = preview.locator(".display-list-page");
@@ -67,16 +80,10 @@ export async function measureEdits(page, preview, entry, count, samples) {
     }, target);
     await page.keyboard.insertText(marker);
     target.length = marker.length;
-    await page.waitForFunction(() => !window.latexdPreviewLatency().pending, null, { timeout: 32000 });
-    const trace = await page.evaluate(() => window.latexdPreviewLatency());
-    const sample = trace.samples[i];
-    if (trace.samples.length !== i + 1 || Object.values(trace.excluded).some(Boolean)
-        || sample.mode !== "wasi" || sample.inputs !== 1 || sample.revision <= revision
-        || sample.revision !== Number(await preview.getAttribute("data-build-revision"))) return "excluded";
+    const sample = await editSample(page, preview, revision, i);
+    if (!sample) return "excluded";
     if (!await preview.evaluate(markerVisible, marker)) return "not_visible";
-    const times = [sample.editToSubmitMs, sample.submitToCommitMs,
-      sample.commitToVisibleMs, sample.editToVisibleMs];
-    samples.push([sample.revision, ...times.map(value => Math.round(value * 1000))]);
-    revision = sample.revision;
+    samples.push(sample);
+    revision = sample[0];
   }
 }

@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import { gunzipSync } from "node:zlib";
 
 import { measureEdits } from "./browser_edits.mjs";
+import { checkIncludedPdf, editIncludedPdf, warmIncludedPdf } from "./browser_pdf.mjs";
 
 const viewport = { width: 1440, height: 1000 };
 const selector = '[aria-label="WebAssembly document preview"]';
@@ -41,7 +42,7 @@ async function loadAsset(route, build, relative) {
   const name = relative || "index.html";
   if (!/^[\w./-]+$/.test(name) || name.split("/").includes("..")) return null;
   const types = {
-    ".html": "text/html", ".js": "text/javascript", ".css": "text/css",
+    ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css",
     ".json": "application/json", ".wasm": "application/wasm",
   };
   const body = await readFile(path.join(build, name));
@@ -74,7 +75,8 @@ async function openViewer(context, base, boot = false, build = null) {
 // Ignore delivery order, deployment origin and unrelated optional assets.
 function viewerDigest(base) {
   const files = [...cache.keys()].filter(url =>
-    url === base || /\.(?:html|css|m?js)$/i.test(new URL(url).pathname)
+    url === base || /\.(?:html|css|m?js)$/i.test(new URL(url).pathname) ||
+    (!url.startsWith(base + "wasi/") && /\.wasm$/i.test(new URL(url).pathname))
   ).sort().map(url => [
     url.slice(base.length), createHash("sha256").update(cache.get(url).body).digest("hex"),
   ]);
@@ -85,7 +87,8 @@ function viewerDigest(base) {
 async function boot(browser, base, build) {
   const context = await browser.newContext({ viewport, serviceWorkers: "block", offline: !!build });
   try {
-    await openViewer(context, base, true, build);
+    const page = await openViewer(context, base, true, build);
+    if (await page.evaluate(warmIncludedPdf)) await waitForBuild(page, 1);
     const modules = [...cache.keys()].filter(url => url.startsWith(base + "wasi/"));
     if (modules.length !== 1) throw new Error("Expected exactly one WASI module");
     const { body } = cache.get(modules[0]);
@@ -170,7 +173,7 @@ function classify(status) {
     .find(reason => message.includes(reason)) ?? "other";
 }
 
-async function inspect(browser, base, { folder, entry, edits = 0 }) {
+async function inspect(browser, base, { folder, entry, edits = 0, includedPages, proof }) {
   const context = await browser.newContext({ viewport, serviceWorkers: "block", offline: true });
   const result = {
     automatic: false, manual: false, pages: 0, painted_pages: 0, pdf: false, pdf_bytes: 0,
@@ -220,7 +223,27 @@ async function inspect(browser, base, { folder, entry, edits = 0 }) {
     result.pdf_bytes = await link.evaluate(pdfSize, previous);
     result.pdf = result.pdf_bytes > 0;
     if (!result.pdf) throw new Error();
-    if (edits && !result.page_errors) {
+    if (includedPages) {
+      stage = "included_pdf";
+      const category = await checkIncludedPdf(
+        page, preview, link, includedPages, proof, result, "included_images"
+      );
+      if (category) return Object.assign(result, { stage, category });
+    }
+    if (proof && !result.page_errors) {
+      const original = await link.getAttribute("href");
+      const sample = await editIncludedPdf(page, preview);
+      if (typeof sample === "string") return Object.assign(result, { stage, category: sample });
+      result.edited_pages = await preview.evaluate(countPages);
+      result.edited_diagnostics = await preview.locator(".browser-diagnostics p").count();
+      result.edited_pdf_bytes = await link.evaluate(pdfSize, original);
+      if (!result.edited_pdf_bytes) return Object.assign(result, { stage, category: "edited_export" });
+      const category = await checkIncludedPdf(
+        page, preview, link, includedPages - 1, path.join(proof, "edited"), result, "edited_images"
+      );
+      if (category) return Object.assign(result, { stage, category });
+      result.samples = [sample];
+    } else if (edits && !result.page_errors) {
       stage = "edit";
       result.samples = [];
       const category = await measureEdits(page, preview, entry, edits, result.samples);
