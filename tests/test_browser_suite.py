@@ -229,17 +229,18 @@ class BrowserSuiteTests(unittest.TestCase):
                 self.assertNotIn("Uniqueproject", json.dumps(row))
                 self.assertEqual(main.read_text(encoding="ascii"), source)
 
-                # No source word on the cover. The next page belongs to an
+                # Only page two has a word. The first, middle and last have
+                # no eligible target. The word belongs to an
                 # included file whose raw CRLF byte offsets differ in the UI.
                 child = main.with_name("child.tex")
                 child.write_bytes(b"% intro\r\nUniqueproject sample wording.")
                 main.write_text(
                     r"\documentclass{article}\begin{document}123\newpage"
-                    r"\input{child}\newpage 456\end{document}", encoding="ascii",
+                    r"\input{child}\newpage 456\newpage 789\newpage 123\end{document}", encoding="ascii",
                 )
                 row = case_metrics(self.first, inspect_project(worker, assigned, CASE_TIMEOUT), edits=2)
                 self.assertTrue(row["ok"], row)
-                self.assertEqual(row["pages"], 3)
+                self.assertEqual(row["pages"], 5)
                 self.assertEqual(len(row["samples"]), 2)
                 self.assertEqual(child.read_bytes(), b"% intro\r\nUniqueproject sample wording.")
 

@@ -40,7 +40,15 @@ export async function measureEdits(page, preview, entry, count, samples) {
   let target;
   // A title page may contain only generated content. Choose the target
   // before typing and never restart an edit sequence to obtain a sample.
-  for (const index of new Set([0, Math.floor(size / 2), size - 1])) {
+  // Preserve the original three choices first. Front matter, graphics or
+  // bibliography-only pages can have no selectable words. Bound discovery
+  // independently of the size of the project.
+  const indices = new Set([
+    0, Math.floor(size / 2), size - 1, 1, 2, size - 2,
+    Math.floor(size / 4), Math.floor(3 * size / 4)
+  ]);
+  for (const index of indices) {
+    if (index < 0 || index >= size) continue;
     const slot = pages.nth(index);
     await slot.evaluate(element => element.scrollIntoView({ block: "center", behavior: "instant" }));
     await page.waitForFunction(index =>

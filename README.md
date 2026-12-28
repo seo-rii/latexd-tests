@@ -175,13 +175,16 @@ python3 scripts/run_browser_suite.py --tier smoke --visible-edits 2 \
   --require-automatic --output artifacts/edits.json
 ```
 
-The worker looks for a 4–24 letter ASCII word on the first, middle and last
-pages in order, checking at most 32 source links per page. The selected text
-must match the rendered word in the entry file or an included TeX file.
-Each new revision must produce one
-latency sample and show the replacement in the clipped preview before the
-next edit. Missing targets, ambiguous markers, excluded edits, timeouts and
-offscreen results fail the project. No edit is retried to fill the sample.
+Before typing, the worker looks for a 4–24 letter ASCII word on the first,
+middle and last pages in order. If these have no eligible text, it checks
+pages two and three, the penultimate page and the two quarter points.
+It skips duplicates and checks at most 32 candidates per page. The selected
+text must match the rendered word in the entry file or an included TeX file.
+A PDF-only project may have no eligible word and fails this trial.
+Each new revision must produce one latency sample and show the replacement
+in the clipped preview before the next edit. Missing targets, ambiguous
+markers, excluded edits, timeouts and offscreen results fail the project.
+No edit is retried to fill the sample.
 An edit run returns a nonzero status on any failure, even with a baseline.
 Use the same edit count for both runs when comparing reports.
 `--case-timeout` includes all edits in the attempt.
@@ -194,6 +197,34 @@ prefix on an edit failure. `summary.edit_to_visible` includes those samples in
 its nearest-rank `p50_us` and `p95_us` and reports `requested` and `completed`
 counts across recorded projects. The timings reflect browser paint opportunities.
 They exclude initial import and do not measure physical display latency.
+
+### Full browser measurements on latexd 848998f8
+
+The [deployed viewer](https://github.com/seo-rii/latexd/commit/848998f83819f58d20a764ff334211cec4214fe2)
+opened all 100 pinned projects automatically in Chromium 145.0.7632.6 at
+1440 × 1000. The d680c732 deployment opened 71. All 29 previous failures
+produced a new PDF and displayed content on the sampled pages. All 100
+projects still emitted compiler diagnostics.
+
+The separate one-edit workload initially located eligible text on 98
+projects. Looking beyond the three sampled pages found a word on
+page two of `2006.11239`. A full rerun verified all 100 imports and 99
+visible edits. The command exited nonzero for `1412.6980`, a PDF wrapper
+with no selectable source word. The native renderer included 15 pages
+there and the browser emitted one. Import success alone does not establish
+faithful content or layout.
+
+To repeat the edit workload against these assets, fetch the full source
+tier first, then run the following from this repository. A newer deployment
+with different assets will fail the digest check.
+
+```bash
+python3 scripts/run_browser_suite.py --tier full --require-automatic \
+  --visible-edits 1 --case-timeout 300 --url https://seorii.page/latexd/ \
+  --expected-sha256 f0af015d08075ef03b7932cb32261b0c9ef41a85694356afc065d206cea79708 \
+  --expected-viewer-sha256 77374ceb93ea82ec5655ac37d3b119c2d0b03d0d3fb1a3b4f9737a321d14a46c \
+  --output artifacts/full-edits.json
+```
 
 ## Component PDF diff
 
