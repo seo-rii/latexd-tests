@@ -44,6 +44,31 @@ Selection requires:
 The field is a suite-level coverage label. `primary_category` separately records
 arXiv's classification, so cross-listed papers do not hide category surprises.
 
+## Content classes
+
+`content_class` tells which part of a paper dominates: `text_heavy`,
+`math_heavy`, `figure_heavy` or `bibliography_heavy`. The class selects the
+[budget](licensed-corpus-fidelity.md#content-class-budgets) of the paper.
+`scripts/classify_content.py` derives it from the pinned reference PDF and TeX
+source, never from latexd's output:
+
+| Class | Feature | Limit |
+| --- | --- | ---: |
+| `math_heavy` | Share of glyphs in math fonts | 0.04 |
+| `figure_heavy` | Numbered figure captions per page | 0.6 |
+| `bibliography_heavy` | Bibliography entries per page | 5 |
+
+The feature that exceeds its limit by the largest factor decides. A paper below
+every limit is `text_heavy`. The limits are a convention that splits this corpus
+into usable groups. They are not a property of the papers.
+
+```bash
+python3 scripts/classify_content.py          # compare with the manifest
+python3 scripts/classify_content.py --write  # update it
+```
+
+The refresh below classifies new versions and verified artifacts itself.
+
 ## Refreshing pins
 
 The curation tool uses only Python's standard library and official arXiv pages:

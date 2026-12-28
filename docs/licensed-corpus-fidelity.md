@@ -101,7 +101,9 @@ reference page. The aggregate counts only pages that latexd has in excess of the
 reference: some references have blank pages or text in clipped figures too.
 
 The checks see what is in the PDF. They miss images and rules outside the page,
-and symbols that latexd replaces when it writes the PDF.
+and symbols that latexd replaces when it writes the PDF. Poppler also reports
+text that an embedded figure clips. Such labels count as overflow although a
+reader does not see them.
 
 ## Citation numbers
 
@@ -112,6 +114,31 @@ each PDF. A large difference between the raw metric and this one means that the
 numbers are wrong, not the prose. Superscript numbers and author-year citations
 are not recognized. An interval such as `[1, 2]` is removed too. The raw metric
 is still the gate, and the aggregate prints both side by side.
+
+## Content class budgets
+
+The manifest gives every paper a [`content_class`](licensed-corpus-curation.md#content-classes)
+and `content_class_budgets` a budget for every class. All values are relative to
+the reference PDF:
+
+| Budget | Finding | Text | Figures | Math | Bibliography |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `min_token_count_ratio` | `token_count_ratio_below_budget` | 0.90 | 0.85 | 0.90 | 0.90 |
+| `min_first_page_ink_share` | `sparse_first_page` | 0.35 | 0.35 | 0.50 | 0.50 |
+| `min_pdflatex_unique_token_coverage` | `pdflatex_unique_token_coverage_below_threshold` | 0.80 | 0.85 | 0.80 | 0.85 |
+| `max_extra_blank_pages` | `blank_page` | 0 | 0 | 0 | 0 |
+| `max_extra_sparse_pages` | `sparse_page` | 0 | 0 | 0 | 0 |
+| `max_extra_overflow_pages` | `page_overflow` | 0 | 0 | 0 | 0 |
+
+The token count ratio is all tokens of latexd divided by all tokens of the
+reference. It finds lost text whose words also occur elsewhere, which the
+unique-token metrics miss. It has no upper limit, so leaked text can hide a
+loss.
+
+A threshold of the paper itself can tighten the class budget but not loosen it.
+A paper that misses a budget needs a reviewed `allowed_findings` entry. A
+manifest without `content_class_budgets` has no page gates. The aggregate
+recomputes every finding from the numbers and prints totals by class.
 
 ## Page correspondence
 

@@ -278,7 +278,12 @@ class CorpusCoverageTests(unittest.TestCase):
         for page, ink in zip(comparison["all_pages_raster"]["pages"], (10, 0)):
             page["latexd_ink_pixel_count"] = ink
         comparison["page_checks"] = checks([10, 0], [50, 50], [6, 300])
+        findings = ["blank_page", "page_overflow", "sparse_first_page", "token_count_ratio_below_budget"]
+        with self.assertRaisesRegex(ValueError, "page findings contradict the budget"):
+            self.merge()
+        self.first.update(metric_findings=findings, unexpected_findings=findings)
         result = self.merge()
+        self.assertEqual(result["summary"]["unexpected"], 1)
         self.assertEqual(result["cases"][0]["page_checks"], {
             "first_page_ink_share": 0.2, "token_count_ratio": 0.5, "extra_blank_pages": 1,
             "extra_sparse_pages": 0, "extra_overflow_pages": 2, "max_text_overflow_pt": 300,
@@ -287,6 +292,44 @@ class CorpusCoverageTests(unittest.TestCase):
         self.assertEqual((totals["papers"], totals["papers_with_extra_overflow_pages"]), (100, 1))
         self.assertEqual((totals["extra_blank_pages"], totals["min_token_count_ratio"]), (1, 0.5))
         self.assertIn("| Initial | 100 | 1 in 1 | 0 in 0 | 2 in 1 | 0.200 | 0.500 |", markdown(result))
+        # A finding that the numbers do not support is rejected too.
+        findings = sorted([*findings, "sparse_page"])
+        self.first.update(metric_findings=findings, unexpected_findings=findings)
+        with self.assertRaisesRegex(ValueError, "page findings contradict the budget"):
+            self.merge()
+
+    def test_results_are_split_by_content_class(self):
+        self.first.update(metric_findings=["timed_out"], unexpected_findings=["timed_out"], pdf_comparison=None)
+        result = self.merge()
+        name = self.cases[0]["content_class"]
+        papers = [case for case in self.cases if case["content_class"] == name]
+        entry = result["by_content_class"][name]
+        self.assertEqual((entry["checked"], entry["compared"]), (len(papers), len(papers) - 1))
+        self.assertEqual(sum(entry["checked"] for entry in result["by_content_class"].values()), 100)
+        self.assertEqual(result["cases"][0]["content_class"], name)
+        self.assertIn(
+            f"| {name} | {len(papers)} | {len(papers) - 1} | {len(papers) - 1} | 0 | 1 |", markdown(result)
+        )
+
+    def test_class_coverage_budget_applies_to_a_paper_without_its_own_threshold(self):
+        case = self.cases[1]
+        case.pop("min_pdflatex_unique_token_coverage", None)
+        self.update_digest()
+        budget = self.manifest["content_class_budgets"][case["content_class"]]
+        row = self.shards[1]["cases"][0]
+        row["pdf_comparison"]["text"]["pdflatex_unique_token_coverage"] = round(
+            budget["min_pdflatex_unique_token_coverage"] - 0.01, 6
+        )
+        with self.assertRaisesRegex(ValueError, "missing comparison findings"):
+            self.merge()
+
+    def test_class_budgets_cannot_be_skipped_by_leaving_the_page_checks_out(self):
+        for shard in self.shards:
+            del shard["run"]["page_checks"]
+            for row in shard["cases"]:
+                del row["pdf_comparison"]["page_checks"]
+        with self.assertRaisesRegex(ValueError, "budgets need the page checks"):
+            self.merge()
 
     def test_page_checks_must_agree_with_their_counts_and_the_rasters(self):
         comparison = self.first["pdf_comparison"]
@@ -374,6 +417,8 @@ class CorpusCoverageTests(unittest.TestCase):
             self.merge()
 
     def test_summaries_from_before_the_added_details_still_combine(self):
+        del self.manifest["content_class_budgets"]
+        self.update_digest()
         for shard in self.shards:
             for key in ("oracle_details", "page_checks", "citation_numbers"):
                 del shard["run"][key]
@@ -384,11 +429,15 @@ class CorpusCoverageTests(unittest.TestCase):
         self.assertEqual(result["summary"]["clean"], 100)
         self.assertNotIn("First-page raster", markdown(result))
         self.assertNotIn("Page checks", markdown(result))
+        self.assertNotIn("Content classes", markdown(result))
         self.assertNotIn("citation numbers", markdown(result))
 
     def allow(self, *findings):
         """Review findings of the first paper, whatever the committed manifest allows."""
         self.cases[0]["allowed_findings"] = list(findings)
+        self.update_digest()
+
+    def update_digest(self):
         for shard in self.shards:
             shard["run"]["manifest_sha256"] = manifest_digest(self.manifest)
 

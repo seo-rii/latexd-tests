@@ -8,7 +8,9 @@ import statistics
 from collections import Counter
 from pathlib import Path
 
-from manifest import FINDINGS, RENDER_MODES, read_manifest, select_cases, select_shard
+from manifest import (
+    CONTENT_CLASSES, FINDINGS, RENDER_MODES, case_budget, read_manifest, select_cases, select_shard,
+)
 from oracle_details import (
     METHOD as ORACLE_DETAILS, RASTER_STATUSES, checked_first_page_raster, checked_text_regions,
     raster_status_matches, region_totals,
@@ -16,7 +18,10 @@ from oracle_details import (
 from page_alignment import (
     MAX_PAGES, MAX_TOKENS, METHOD, MIN_COMMON, MIN_DICE, UNAVAILABLE, alignment_metrics,
 )
-from page_checks import METHOD as PAGE_CHECKS, PAGE_KINDS, SIDES, checked_page_checks, page_check_metrics
+from page_checks import (
+    METHOD as PAGE_CHECKS, PAGE_FINDINGS, PAGE_KINDS, SIDES, checked_page_checks, page_check_findings,
+    page_check_metrics,
+)
 from pdf_diff import CITATION_METHOD, evaluate_pdf_comparison
 from run_suite import DEFAULT_MANIFEST, REVISION, manifest_digest
 
@@ -130,7 +135,7 @@ def checked_raster_cause(case: dict, report: dict) -> dict:
     return data
 
 
-def checked_case(case: dict, report: dict, run: dict) -> dict:
+def checked_case(case: dict, report: dict, run: dict, budget: dict) -> dict:
     """Only copy validated identifiers, enumerated findings and numeric metrics."""
     name = case["arxiv_id"]
     require(
@@ -149,6 +154,7 @@ def checked_case(case: dict, report: dict, run: dict) -> dict:
         "arxiv_id": name,
         "version": case["version"],
         "field": case.get("field"),
+        "content_class": case.get("content_class"),
         "latexd_revision": run["latexd_revision"],
         "metric_findings": sorted(set(findings)),
         "unexpected_findings": sorted(unexpected),
@@ -192,7 +198,7 @@ def checked_case(case: dict, report: dict, run: dict) -> dict:
         and raster["mean_ink_iou_including_unmatched"] == penalized,
         f"{name}: inconsistent raster metrics",
     )
-    gates = set(evaluate_pdf_comparison(comparison, case))
+    gates = set(evaluate_pdf_comparison(comparison, {**case, **budget}))
     if "page_count_delta_exceeded" in gates:
         gates.remove("page_count_delta_exceeded")
         gates.add("page_count_out_of_tolerance")
@@ -206,8 +212,13 @@ def checked_case(case: dict, report: dict, run: dict) -> dict:
         require("page_alignment" not in comparison, "undeclared page alignment")
     if "page_checks" in run:
         row["page_checks"] = checked_page_metrics(comparison, actual, reference)
+        require(
+            set(page_check_findings(row["page_checks"], budget)) == PAGE_FINDINGS & set(findings),
+            f"{name}: page findings contradict the budget",
+        )
     else:
         require("page_checks" not in comparison, "undeclared page checks")
+        require(not budget, "the class budgets need the page checks")
     if "citation_numbers" in run:
         row["without_citation_numbers"] = checked_citation_numbers(comparison)
     else:
@@ -323,7 +334,7 @@ def aggregate(manifest: dict, tier: str, shards: list[dict], rechecks: list[dict
         require(ordered[index] is None, "duplicate shard")
         require(len(shard["cases"]) == len(expected), "incomplete shard")
         ordered[index::count] = [
-            checked_case(case, report, run)
+            checked_case(case, report, run, case_budget(manifest, case))
             for case, report in zip(expected, shard["cases"], strict=True)
         ]
 
@@ -344,7 +355,7 @@ def aggregate(manifest: dict, tier: str, shards: list[dict], rechecks: list[dict
             require(i is not None, "recheck not in this tier")
             require(rows[i] is ordered[i], "duplicate recheck")
             require(bool(ordered[i]["metric_findings"]), "recheck of a clean case")
-            rows[i] = checked_case(cases[i], report, repeat["run"])
+            rows[i] = checked_case(cases[i], report, repeat["run"], case_budget(manifest, cases[i]))
             history.append({"initial": ordered[i], "recheck": rows[i]})
     result = {
         "schema_version": 1,
@@ -365,10 +376,28 @@ def aggregate(manifest: dict, tier: str, shards: list[dict], rechecks: list[dict
             mode: totals([r for r in rows if r.get("render_mode") == mode])
             for mode in sorted(RENDER_MODES)
         },
+        "by_content_class": {
+            name: totals([row for row in rows if row["content_class"] == name]) for name in CONTENT_CLASSES
+        } if "content_class_budgets" in manifest else {},
         "cases": rows,
         "rechecks": history,
     }
     return without_papers(result) if holdout else result
+
+
+def content_class_markdown(result: dict) -> list[str]:
+    lines = [
+        "### Content classes",
+        "",
+        "| Class | Papers | PDFs compared | Clean | Known only | Unexpected |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for name, entry in result["by_content_class"].items():
+        lines.append(
+            f"| {name} | {entry['checked']} | {entry['compared']} | {entry['clean']} "
+            f"| {entry['known_only']} | {entry['unexpected']} |"
+        )
+    return [*lines, ""]
 
 
 def page_check_markdown(scopes: dict) -> list[str]:
@@ -494,10 +523,12 @@ def markdown(result: dict) -> str:
                 f"| {data['unpaired_pdflatex_pages']} | {score} |"
             )
         lines.extend(["", "Page totals and medians cover scored PDFs only. Gates use the original page indices.", ""])
+    if result["by_content_class"]:
+        lines.extend(content_class_markdown(result))
     if result["page_checks"]:
-        lines.extend(page_check_markdown({**groups, **result["by_render_mode"]}))
+        lines.extend(page_check_markdown({**groups, **result["by_render_mode"], **result["by_content_class"]}))
     if result["citation_numbers"]:
-        lines.extend(citation_markdown(groups))
+        lines.extend(citation_markdown({**groups, **result["by_content_class"]}))
     if result["oracle_details"]:
         lines.extend(raster_markdown(result, groups))
         lines.extend(region_markdown(groups))

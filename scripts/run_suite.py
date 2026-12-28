@@ -13,10 +13,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-from manifest import FINDINGS, read_manifest, select_cases, select_shard
+from manifest import FINDINGS, case_budget, read_manifest, select_cases, select_shard
 from oracle_details import METHOD as ORACLE_DETAILS, first_page_raster, text_regions
 from page_alignment import METHOD
-from page_checks import METHOD as PAGE_CHECKS
+from page_checks import METHOD as PAGE_CHECKS, page_check_findings, page_check_metrics
 from pdf_diff import CITATION_METHOD, compare_pdfs, evaluate_pdf_comparison
 
 
@@ -81,6 +81,7 @@ def write_summary(report: dict[str, object], output: Path) -> None:
                     "title",
                     "field",
                     "primary_category",
+                    "content_class",
                     "fidelity_profile",
                     "license",
                     "oracle_page_count",
@@ -139,7 +140,8 @@ def classify_render_mode(document_ir_path: Path) -> str:
 
 
 def evaluate_case_fidelity(
-    case: dict[str, object], case_report: dict[str, object], *, raster_dpi: int
+    case: dict[str, object], case_report: dict[str, object], *, raster_dpi: int,
+    budget: dict[str, object] | None = None,
 ) -> dict[str, object]:
     artifact_paths: dict[str, Path] = {}
     for field in ("internal_pdf", "oracle_pdf", "internal_document_ir"):
@@ -158,8 +160,10 @@ def evaluate_case_fidelity(
     )
     thresholds = {
         field: case[field] for field in FIDELITY_THRESHOLD_FIELDS if field in case
-    }
+    } | (budget or {})
     comparison_findings = evaluate_pdf_comparison(comparison, thresholds)
+    if budget:
+        comparison_findings += page_check_findings(page_check_metrics(comparison), budget)
     comparison["thresholds"] = thresholds
     comparison["findings"] = comparison_findings
 
@@ -443,7 +447,8 @@ def main() -> None:
             if "build_failed" not in case_report["metric_findings"]:
                 try:
                     case_report = evaluate_case_fidelity(
-                        case, case_report, raster_dpi=args.raster_dpi
+                        case, case_report, raster_dpi=args.raster_dpi,
+                        budget=case_budget(payload, case),
                     )
                 except (OSError, RuntimeError, ValueError) as error:
                     print(f"{arxiv_id} fidelity evaluation failed: {error}")
@@ -464,7 +469,7 @@ def main() -> None:
                         f"mean_ink_iou={raster['mean_ink_iou']:.3f} "
                         f"min_ink_iou={raster['min_ink_iou']:.3f}"
                     )
-        for field in ("title", "license", "field", "primary_category", "fidelity_profile"):
+        for field in ("title", "license", "field", "primary_category", "content_class", "fidelity_profile"):
             case_report[field] = case.get(field)
         case_report["first_page_raster"] = first_page_raster(case_report)
         case_report["text_regions"] = text_regions(case_report)

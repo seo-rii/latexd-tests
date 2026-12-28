@@ -30,6 +30,18 @@ OPTIONAL_FIDELITY_THRESHOLDS = (
     "min_page_ink_iou",
     "min_mean_page_ink_iou",
 )
+CONTENT_CLASSES = ("text_heavy", "figure_heavy", "math_heavy", "bibliography_heavy")
+# Every budget is relative to the reference PDF. See docs/licensed-corpus-fidelity.md.
+CLASS_BUDGET_RATIOS = (
+    "min_token_count_ratio",
+    "min_first_page_ink_share",
+    "min_pdflatex_unique_token_coverage",
+)
+CLASS_BUDGET_COUNTS = (
+    "max_extra_blank_pages",
+    "max_extra_sparse_pages",
+    "max_extra_overflow_pages",
+)
 LICENSE_RIGHTS = {
     ARXIV_LICENSE: "arxiv_nonexclusive_distribution",
     ARXIV_ASSUMED_LICENSE: "arxiv_assumed_1991_2003",
@@ -59,6 +71,11 @@ FINDINGS = {
     "unique_token_jaccard_below_threshold",
     "page_ink_iou_below_threshold",
     "mean_page_ink_iou_below_threshold",
+    "blank_page",
+    "sparse_first_page",
+    "sparse_page",
+    "page_overflow",
+    "token_count_ratio_below_budget",
 }
 
 
@@ -120,6 +137,10 @@ def validate_manifest(payload: object) -> None:
         if sum(required_field_counts.values()) != exact_case_count:
             raise ManifestError("coverage_contract field counts must sum to exact_case_count")
 
+    has_class_budgets = "content_class_budgets" in payload
+    if has_class_budgets:
+        _validate_class_budgets(payload["content_class_budgets"], purpose)
+
     seen: set[tuple[str, str]] = set()
     actual_field_counts: dict[str, int] = {}
     for index, case in enumerate(cases):
@@ -172,6 +193,10 @@ def validate_manifest(payload: object) -> None:
                 raise ManifestError(
                     f"{label}: fidelity_profile must be calibrated or discovery"
                 )
+
+        if has_class_budgets or "content_class" in case:
+            if case.get("content_class") not in CONTENT_CLASSES:
+                raise ManifestError(f"{label}: content_class must be one of {', '.join(CONTENT_CLASSES)}")
 
         pinned = f"{arxiv_id}{version}"
         _validate_arxiv_url(case.get("source_url"), pinned, "e-print", label)
@@ -255,6 +280,19 @@ def validate_manifest(payload: object) -> None:
             )
 
 
+def case_budget(payload: dict[str, object], case: dict[str, object]) -> dict[str, object]:
+    """Return the budget of the paper's class. A threshold of the paper can only be stricter."""
+    budgets = payload.get("content_class_budgets")
+    if budgets is None:
+        return {}
+    assert isinstance(budgets, dict)
+    budget = budgets[case["content_class"]]
+    return {
+        field: max(value, case.get(field) or 0) if field in CLASS_BUDGET_RATIOS else value
+        for field, value in budget.items()
+    }
+
+
 def select_cases(payload: dict[str, object], tier: str, selected_ids: set[str]) -> list[dict[str, object]]:
     if tier not in TIERS:
         raise ManifestError(f"unknown tier: {tier}")
@@ -294,6 +332,24 @@ def select_shard(
     if not selected:
         raise ManifestError("shard contains no cases")
     return selected
+
+
+def _validate_class_budgets(budgets: object, purpose: object) -> None:
+    if purpose == "renderer_benchmark":
+        raise ManifestError("content_class_budgets are not valid for renderer benchmarks")
+    if not isinstance(budgets, dict) or set(budgets) != set(CONTENT_CLASSES):
+        raise ManifestError(f"content_class_budgets must cover exactly {', '.join(CONTENT_CLASSES)}")
+    for name, budget in budgets.items():
+        label = f"content_class_budgets.{name}"
+        if not isinstance(budget, dict) or set(budget) != {*CLASS_BUDGET_RATIOS, *CLASS_BUDGET_COUNTS}:
+            raise ManifestError(f"{label} must set every class budget")
+        for field in CLASS_BUDGET_RATIOS:
+            value = budget[field]
+            if type(value) not in (int, float) or not 0 < value <= 1:
+                raise ManifestError(f"{label}.{field} must be greater than 0 and at most 1")
+        for field in CLASS_BUDGET_COUNTS:
+            if type(budget[field]) is not int or budget[field] < 0:
+                raise ManifestError(f"{label}.{field} must be a non-negative integer")
 
 
 def _validate_arxiv_url(value: object, pinned: str, endpoint: str, label: str) -> None:

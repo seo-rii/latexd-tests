@@ -15,6 +15,7 @@ import urllib.request
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 
+from classify_content import SOURCE_SUFFIXES, choose_class, measure_features
 from fetch_corpus import (
     MAX_ARCHIVE_MEMBERS,
     MAX_DOWNLOAD_BYTES,
@@ -189,7 +190,7 @@ def read_metadata(arxiv_id: str, path: Path) -> dict[str, str]:
     }
 
 
-def _tex_candidates(source: Path) -> dict[str, bytes]:
+def _tex_candidates(source: Path, suffixes: tuple[str, ...] = (".tex",)) -> dict[str, bytes]:
     try:
         archive = tarfile.open(source, mode="r:*")
     except tarfile.TarError:
@@ -217,7 +218,7 @@ def _tex_candidates(source: Path) -> dict[str, bytes]:
                 not member.isfile()
                 or relative.is_absolute()
                 or ".." in relative.parts
-                or relative.suffix.lower() != ".tex"
+                or relative.suffix.lower() not in suffixes
                 or member.size > MAX_MEMBER_BYTES
             ):
                 continue
@@ -371,8 +372,10 @@ def main() -> None:
     overrides = seed["overrides"]
     assert isinstance(overrides, dict)
     existing_cases: dict[str, dict[str, object]] = {}
+    class_budgets: object = None
     if args.manifest.is_file():
         existing_payload = json.loads(args.manifest.read_text(encoding="utf-8"))
+        class_budgets = existing_payload.get("content_class_budgets")
         raw_existing_cases = existing_payload.get("cases", [])
         if isinstance(raw_existing_cases, list):
             existing_cases = {
@@ -449,6 +452,9 @@ def main() -> None:
             )
             source_digest = sha256(source_path)
             pdf_digest = sha256(pdf_path)
+            if class_budgets is not None:
+                sources = _tex_candidates(source_path, SOURCE_SUFFIXES).values()
+                case["content_class"] = choose_class(measure_features(pdf_path, sources))
 
         case.update(
             {
@@ -525,6 +531,7 @@ def main() -> None:
             "exact_case_count": seed["target_case_count"],
             "field_counts": field_counts,
         },
+        **({} if class_budgets is None else {"content_class_budgets": class_budgets}),
         "cases": cases,
     }
     validate_manifest(payload)

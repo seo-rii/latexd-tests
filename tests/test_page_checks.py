@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from page_checks import page_check_metrics, page_checks, text_overflow_by_page  # noqa: E402
 from pdf_diff import compare_pdfs  # noqa: E402
+from run_suite import evaluate_case_fidelity  # noqa: E402
 
 
 def text(x: int, y: int, words: str) -> str:
@@ -139,6 +140,42 @@ class PageCheckTests(unittest.TestCase):
         # The same defects in the reference are no findings against latexd.
         metrics = page_check_metrics(swapped)
         self.assertEqual([metrics[f"extra_{kind}_pages"] for kind in ("blank", "sparse", "overflow")], [0, 0, 0])
+
+    @unittest.skipUnless(
+        all(map(shutil.which, ("pdfinfo", "pdftotext", "pdftoppm", "pdftohtml"))), "needs Poppler"
+    )
+    def test_harness_reports_each_defect_as_its_own_finding(self) -> None:
+        budget = {
+            "min_token_count_ratio": 0.8, "min_first_page_ink_share": 0.3,
+            "min_pdflatex_unique_token_coverage": 0.5, "max_extra_blank_pages": 0,
+            "max_extra_sparse_pages": 0, "max_extra_overflow_pages": 0,
+        }
+        off_page = FULL_PAGE + "\n" + text(150, 5, "a line that leaves the page")
+        cases = {
+            (): [FULL_PAGE] * 4,
+            ("blank_page",): [FULL_PAGE, "", FULL_PAGE, FULL_PAGE, FULL_PAGE],
+            ("sparse_page",): [FULL_PAGE, text(90, 10, "2"), FULL_PAGE, FULL_PAGE, FULL_PAGE],
+            ("sparse_first_page",): [text(20, 100, "alone"), *[FULL_PAGE] * 4],
+            ("page_overflow",): [FULL_PAGE, off_page, FULL_PAGE, FULL_PAGE],
+            ("token_count_ratio_below_budget",): [FULL_PAGE] * 3,
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            document_ir = root / "document-ir.json"
+            document_ir.write_text(json.dumps({"blocks": [{"kind": "paragraph"}]}), encoding="utf-8")
+            report = {
+                "internal_pdf": str(root / "latexd.pdf"), "internal_document_ir": str(document_ir),
+                "oracle_pdf": str(write_pdf(root / "pdflatex.pdf", [FULL_PAGE] * 4)), "metric_findings": [],
+            }
+            for expected, pages in cases.items():
+                with self.subTest(expected=expected):
+                    write_pdf(root / "latexd.pdf", pages)
+                    result = evaluate_case_fidelity({}, report, raster_dpi=36, budget=budget)
+                    self.assertEqual(result["metric_findings"], list(expected))
+                    self.assertEqual(result["pdf_comparison"]["thresholds"], budget)
+                    self.assertEqual(
+                        evaluate_case_fidelity({}, report, raster_dpi=36)["metric_findings"], []
+                    )
 
 
 if __name__ == "__main__":

@@ -94,3 +94,27 @@ def page_check_metrics(comparison: dict[str, object]) -> dict[str, object]:
         },
         "max_text_overflow_pt": max(checks["latexd"]["text_overflow_pt"]),
     }
+
+
+PAGE_FINDINGS = {
+    "blank_page", "sparse_page", "page_overflow", "sparse_first_page", "token_count_ratio_below_budget",
+}
+
+
+def page_check_findings(metrics: dict[str, object], budget: dict[str, object]) -> list[str]:
+    """Name each exceeded page budget on its own. Without a budget nothing is checked."""
+    findings = [
+        finding for finding, metric, limit in (
+            ("blank_page", "extra_blank_pages", "max_extra_blank_pages"),
+            ("sparse_page", "extra_sparse_pages", "max_extra_sparse_pages"),
+            ("page_overflow", "extra_overflow_pages", "max_extra_overflow_pages"),
+        ) if limit in budget and metrics[metric] > budget[limit]
+    ]
+    for finding, metric, limit in (
+        ("sparse_first_page", "first_page_ink_share", "min_first_page_ink_share"),
+        ("token_count_ratio_below_budget", "token_count_ratio", "min_token_count_ratio"),
+    ):
+        value = metrics[metric]
+        if limit in budget and value is not None and value < budget[limit]:
+            findings.append(finding)
+    return findings
