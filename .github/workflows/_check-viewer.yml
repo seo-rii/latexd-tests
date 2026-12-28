@@ -1,0 +1,105 @@
+name: Reusable published viewer check
+
+on:
+  workflow_call:
+    inputs:
+      latexd_ref:
+        description: Exact latexd commit of the published viewer (provides Playwright)
+        required: true
+        type: string
+      expected_sha256:
+        description: SHA-256 of the latexd-wasi.wasm that the viewer must serve
+        required: true
+        type: string
+      suite_ref:
+        description: Exact latexd-tests branch, tag, or commit containing the harness
+        required: false
+        default: main
+        type: string
+      url:
+        description: Published viewer base URL
+        required: false
+        default: https://seorii.page/latexd/
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  published-viewer:
+    name: Published viewer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      VIEWER_URL: ${{ inputs.url }}
+      EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+
+    steps:
+      # The page preloads the module under a name with its digest. Allow for
+      # the delay of the content delivery network after a deployment.
+      - name: Wait for the expected module
+        run: |
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          for attempt in $(seq 20); do
+            page=$(curl -fsSL --max-time 30 "$VIEWER_URL" || true)
+            if [[ "$page" == *"wasi/latexd-wasi-$EXPECTED_SHA256.gzip.bin"* ]]; then exit 0; fi
+            sleep 30
+          done
+          echo "::error::$VIEWER_URL does not serve WASI module $EXPECTED_SHA256"
+          exit 1
+
+      - name: Check out test suite
+        uses: actions/checkout@v4
+        with:
+          repository: seo-rii/latexd-tests
+          ref: ${{ inputs.suite_ref }}
+          path: suite
+          persist-credentials: false
+
+      - name: Check out latexd
+        uses: actions/checkout@v4
+        with:
+          repository: seo-rii/latexd
+          ref: ${{ inputs.latexd_ref }}
+          path: latexd
+          persist-credentials: false
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.30.0
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: latexd/web/pnpm-lock.yaml
+
+      - name: Install Playwright Chromium
+        run: |
+          pnpm -C latexd/web install --frozen-lockfile
+          pnpm -C latexd/web --filter @latexd/viewer-app exec playwright install --with-deps chromium
+
+      - name: Import the smoke tier in the published viewer
+        run: |
+          python3 suite/scripts/fetch_corpus.py --tier smoke --source-only \
+            --output "$RUNNER_TEMP/corpus"
+          python3 suite/scripts/run_browser_suite.py --latexd latexd --tier smoke \
+            --url "$VIEWER_URL" --expected-sha256 "$EXPECTED_SHA256" \
+            --corpus "$RUNNER_TEMP/corpus" --strict --require-automatic \
+            --output "$RUNNER_TEMP/published.json"
+
+      - name: Upload metrics-only report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: published-viewer
+          path: ${{ runner.temp }}/published.json
+          if-no-files-found: ignore
+          retention-days: 14

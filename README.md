@@ -167,6 +167,20 @@ Set `LATEXD_BROWSER_VIEWER=../latexd/web/apps/viewer` when running
 `python3 -m unittest discover -s tests` to exercise the local build with
 the repository's own fixtures, including an intentional compile failure.
 
+### Split a run into shards
+
+`--shard-index` and `--shard-count` split the selection in manifest order, as
+in the native suite. Join the reports afterwards with
+
+```bash
+python3 scripts/aggregate_browser.py --tier full \
+  --output artifacts/browser.json artifacts/browser-shard-*.json
+```
+
+The command refuses missing, repeated or interrupted shards, and shards with
+different modules, browsers or options. The result has the format of one
+unsharded report and can serve as a `--baseline`.
+
 ### Compare every browser page size
 
 With Poppler's `pdfinfo` on the path, run the following after fetching
@@ -403,9 +417,20 @@ runs execute all 100 papers as ten stable shards, with at most two corpus jobs
 fetching from arXiv concurrently. Full runs publish a metrics-only
 `licensed-corpus-full-coverage` artifact and check completeness across shards.
 `workflow_dispatch` can select either corpus
-tier. The repository also accepts a `latexd-push` `repository_dispatch` event
+tier. The component diff uses its full tier in scheduled runs. The repository
+also accepts a `latexd-push` `repository_dispatch` event
 for installations that provide a cross-repository GitHub App or fine-grained
 token.
+
+A second weekly workflow, [`browser-corpus.yml`](./.github/workflows/browser-corpus.yml),
+builds the static viewer of latexd's main branch once and imports all 100
+papers in ten shards. Every paper must open without a manual entry selection,
+show two visible edits and agree with its PDF on all page sizes. The combined
+report is the `browser-corpus-coverage` artifact. The same run checks the
+published viewer: it must serve the WASI module with the digest of that build
+and import the smoke tier. A mismatch means that the last deployment failed or
+is older than main, or that the Rust release has changed since then. In the
+last case a new deployment resolves it.
 
 Trusted pushes, weekly runs, manual runs, and `latexd-push` dispatches also run
 the renderer benchmark with three measured samples per renderer and paper.
@@ -416,7 +441,8 @@ Markdown.
 The default `latexd` integration does not need a cross-repository secret.
 `latexd/.github/workflows/ci.yml` calls this repository's reusable licensed
 corpus, component diff, and renderer benchmark workflows, passing the exact
-latexd commit SHA. The implementations stay here while all resulting jobs are
+latexd commit SHA. Its web job also checks out this repository and runs the
+browser smoke tier. The implementations stay here while all resulting jobs are
 attached to the triggering latexd workflow run.
 
 For a separate run visible in this repository's Actions tab, create a

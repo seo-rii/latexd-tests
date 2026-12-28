@@ -1,0 +1,213 @@
+name: Browser corpus
+
+on:
+  schedule:
+    - cron: "47 2 * * 4"
+  workflow_dispatch:
+    inputs:
+      latexd_ref:
+        description: latexd branch, tag, or commit to build
+        required: false
+        default: main
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-corpus-${{ inputs.latexd_ref || 'main' }}
+
+jobs:
+  build:
+    name: Build viewer
+    # The locked Playwright release has Chromium dependencies for Noble.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      latexd_sha: ${{ steps.identity.outputs.latexd_sha }}
+      wasi_sha256: ${{ steps.identity.outputs.wasi_sha256 }}
+
+    steps:
+      - name: Check out latexd
+        uses: actions/checkout@v4
+        with:
+          repository: seo-rii/latexd
+          ref: ${{ inputs.latexd_ref || 'main' }}
+          path: latexd
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.30.0
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: latexd/web/pnpm-lock.yaml
+
+      - name: Install web workspace dependencies
+        run: pnpm -C latexd/web install --frozen-lockfile
+
+      - name: Install Rust toolchain with WebAssembly target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown,wasm32-wasip1
+
+      - name: Install wasm-pack
+        uses: jetli/wasm-pack-action@v0.4.0
+        with:
+          version: v0.14.0
+
+      # Keep these settings equal to latexd's pages.yml, so that the module
+      # digest can be compared with the published viewer.
+      - name: Build static viewer
+        env:
+          LATEXD_VIEWER_BASE_PATH: /latexd
+          VITE_LATEXD_BROWSER_ONLY: "true"
+        run: pnpm -C latexd/web build
+
+      - name: Identify the build
+        id: identity
+        run: |
+          echo "latexd_sha=$(git -C latexd rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          digest=$(sha256sum latexd/web/apps/viewer/static/wasi/latexd-wasi.wasm | cut -d' ' -f1)
+          echo "wasi_sha256=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Share the viewer with the shards
+        uses: actions/upload-artifact@v4
+        with:
+          name: viewer-build
+          path: latexd/web/apps/viewer/build
+          if-no-files-found: error
+          retention-days: 1
+
+  browser-corpus:
+    name: Browser corpus (shard ${{ matrix.shard }} of 0-9)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      # Every shard downloads from arXiv.
+      max-parallel: 2
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+
+    steps:
+      - name: Check out test suite
+        uses: actions/checkout@v4
+        with:
+          path: suite
+          persist-credentials: false
+
+      - name: Check out latexd
+        uses: actions/checkout@v4
+        with:
+          repository: seo-rii/latexd
+          ref: ${{ needs.build.outputs.latexd_sha }}
+          path: latexd
+          persist-credentials: false
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.30.0
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: latexd/web/pnpm-lock.yaml
+
+      - name: Install Playwright Chromium and Poppler
+        run: |
+          pnpm -C latexd/web install --frozen-lockfile
+          pnpm -C latexd/web --filter @latexd/viewer-app exec playwright install --with-deps chromium
+          sudo apt-get install -y poppler-utils
+
+      - name: Fetch the shared viewer
+        uses: actions/download-artifact@v4
+        with:
+          name: viewer-build
+          path: ${{ runner.temp }}/viewer
+
+      - name: Fetch the pinned sources
+        run: >-
+          python3 suite/scripts/fetch_corpus.py --tier full --source-only
+          --shard-index "${{ matrix.shard }}" --shard-count 10
+          --output "$RUNNER_TEMP/corpus"
+
+      # With visible edits the PDF wrapper is always checked against its source.
+      - name: Import, check page geometry and edit
+        env:
+          WASI_SHA256: ${{ needs.build.outputs.wasi_sha256 }}
+        run: >-
+          python3 suite/scripts/run_browser_suite.py --latexd latexd --tier full
+          --shard-index "${{ matrix.shard }}" --shard-count 10
+          --build "$RUNNER_TEMP/viewer" --corpus "$RUNNER_TEMP/corpus"
+          --expected-sha256 "$WASI_SHA256" --strict --require-automatic
+          --verify-page-geometry --visible-edits 2 --case-timeout 300
+          --output "$RUNNER_TEMP/browser.json"
+
+      - name: Upload metrics-only report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-corpus-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/browser.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  browser-coverage:
+    name: Browser corpus coverage
+    needs: browser-corpus
+    if: always() && !cancelled() && needs.browser-corpus.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: browser-corpus-shard-*
+          path: ${{ runner.temp }}/shards
+
+      - name: Check that all papers ran
+        run: |
+          python3 scripts/aggregate_browser.py --tier full --require-automatic \
+            --output "$RUNNER_TEMP/browser.json" \
+            "$RUNNER_TEMP"/shards/*/browser.json >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-corpus-coverage
+          path: ${{ runner.temp }}/browser.json
+          if-no-files-found: error
+          retention-days: 90
+
+  published-viewer:
+    # latexd publishes its main branch only.
+    if: inputs.latexd_ref == '' || inputs.latexd_ref == 'main'
+    needs: build
+    uses: ./.github/workflows/_check-viewer.yml
+    with:
+      suite_ref: ${{ github.sha }}
+      latexd_ref: ${{ needs.build.outputs.latexd_sha }}
+      expected_sha256: ${{ needs.build.outputs.wasi_sha256 }}
+    permissions:
+      contents: read
