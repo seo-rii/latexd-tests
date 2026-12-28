@@ -127,8 +127,10 @@ GETs can be replayed, including after a compiler worker restart. The runner
 records automatic entry selection separately and retries a different pinned
 entry through **Compile from**. Success requires a newer saved revision,
 rendered SVG pages matching the preview's page IDs, a fresh local PDF blob
-with a header and end marker, and no uncaught page errors. This checks output
-availability. Use the native suite above to measure content and visual fidelity.
+with a header and end marker, and no uncaught page errors. When the viewer
+mounts page contents on demand, the harness checks every SVG viewport and
+scrolls to the first, middle and last pages to verify the rendered state.
+This checks output availability. Use the native suite above to measure content and visual fidelity.
 
 The report contains versioned IDs, fixed failure classes, build and browser
 metadata, counts and timings. It excludes source text, local paths and PDFs.
@@ -144,8 +146,9 @@ Python allows 90 seconds for worker startup. A separate `--case-timeout`
 defaults to 180 seconds for each automatic entry attempt, including opening
 and closing its browser context. If the viewer needs a manual entry change,
 that attempt gets one fresh window. The parent process enforces these limits
-even when Chromium stops responding. A stalled worker records `worker/timeout`,
-and an unexpected exit or renderer crash records `worker/worker_exit`.
+even when Chromium stops responding. A stalled worker records `worker/timeout`.
+An unexpected exit records `worker/worker_exit`. A page crash records
+`worker/renderer_crash` even when the browser remains connected.
 The failed project stays in the report. Before the next project the runner
 starts a clean worker and verifies the original WASI digest, Chromium version
 and viewport. Startup failures, changed builds and invalid replies stop the

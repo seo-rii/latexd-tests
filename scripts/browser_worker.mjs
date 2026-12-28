@@ -60,6 +60,8 @@ async function openViewer(context, base, boot = false, build = null) {
     return asset ? route.fulfill(asset) : route.abort();
   });
   const page = await context.newPage();
+  // A renderer can crash while the browser itself stays connected.
+  page.once("crash", () => console.log(JSON.stringify({ event: "renderer_crash" })));
   page.once("crash", disconnected);
   await page.goto(base, { waitUntil: "domcontentloaded" });
   await page.locator('[data-build-revision="1"] .display-list-page').first().waitFor();
@@ -102,6 +104,21 @@ function countPages(preview) {
     return ids[index] && page.dataset.pageId === ids[index] && box?.width > 0 && box.height > 0;
   });
   return valid ? pages.length : 0;
+}
+
+// Long documents can retain correctly sized SVG viewports while deferring
+// glyphs and links. Exercise the content lifecycle as well as counting slots.
+async function visitRenderedPages(page, preview, count) {
+  const pages = preview.locator(".display-list-page");
+  if (!await preview.locator(".display-list-page[data-page-rendered]").count()) return;
+  for (const index of new Set([0, Math.floor(count / 2), count - 1])) {
+    const slot = pages.nth(index);
+    await slot.evaluate(element => element.scrollIntoView({ block: "center", behavior: "instant" }));
+    await page.waitForFunction(({ selector, index }) => {
+      const page = document.querySelector(selector)?.querySelectorAll(".display-list-page")[index];
+      return page?.dataset.pageRendered === "true" && !!page.querySelector("svg > defs");
+    }, { selector, index }, { timeout: 10000 });
+  }
 }
 
 async function pdfSize(link, previous) {
@@ -160,6 +177,7 @@ async function inspect(browser, base, { folder, entry }) {
     stage = "preview";
     result.pages = await preview.evaluate(countPages);
     if (result.pages === 0) throw new Error();
+    await visitRenderedPages(page, preview, result.pages);
     result.diagnostics = await preview.locator(".browser-diagnostics p").count();
     stage = "pdf";
     result.pdf_bytes = await link.evaluate(pdfSize, previous);

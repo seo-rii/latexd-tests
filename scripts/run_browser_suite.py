@@ -25,7 +25,7 @@ CASE_TIMEOUT = 180
 STAGES = {"folder", "entry", "compile", "preview", "pdf", "page_error", "worker"}
 FAILURES = {
     "renewcommand", "newcommand", "failed to read", "unreachable", "missing",
-    "timeout", "worker_exit", "memory", "stack", "other",
+    "timeout", "worker_exit", "renderer_crash", "memory", "stack", "other",
 }
 
 
@@ -164,6 +164,10 @@ def bounded(operation, seconds):
     return reply
 
 
+class RendererCrash(EOFError):
+    """Chromium lost the page without necessarily losing its control pipe."""
+
+
 def read_reply(worker):
     line = worker.stdout.readline(4097)
     if not line or (len(line) <= 4096 and not line.endswith("\n")):
@@ -171,6 +175,8 @@ def read_reply(worker):
     if len(line) > 4096:
         raise ValueError("invalid browser worker response")
     reply = json.loads(line)
+    if reply == {"event": "renderer_crash"}:
+        raise RendererCrash("browser page crashed")
     if reply == {"event": "disconnected"}:
         raise EOFError("browser disconnected")
     return reply
@@ -257,8 +263,13 @@ def inspect_project(worker, message, timeout):
     except (OSError, EOFError) as error:
         elapsed = round((time.monotonic() - start) * 1000)
         stop_worker(worker, force=True)
+        category = "worker_exit"
+        if isinstance(error, RendererCrash):
+            category = "renderer_crash"
+        elif isinstance(error, TimeoutError):
+            category = "timeout"
         return {
-            "stage": "worker", "category": "timeout" if isinstance(error, TimeoutError) else "worker_exit",
+            "stage": "worker", "category": category,
             "automatic": False, "manual": manual, "pdf": False, "pages": 0, "pdf_bytes": 0,
             "diagnostics": 0, "page_errors": 0, "elapsed_ms": elapsed,
         }

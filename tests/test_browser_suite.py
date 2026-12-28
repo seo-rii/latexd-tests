@@ -158,6 +158,15 @@ class BrowserSuiteTests(unittest.TestCase):
                 initial = case_metrics(self.first, inspect_project(worker, assigned, CASE_TIMEOUT))
                 self.assertTrue(initial["automatic"] and initial["ok"])
                 self.assertGreater(initial["pages"], 1)
+                many_pages = (
+                    r"\documentclass{article}\begin{document}"
+                    + "\n\\newpage\n".join(f"Section {i}" for i in range(120))
+                    + r"\end{document}"
+                )
+                main.write_text(many_pages, encoding="ascii")
+                long = case_metrics(self.first, inspect_project(worker, assigned, CASE_TIMEOUT))
+                self.assertTrue(long["ok"])
+                self.assertEqual(long["pages"], 120)
                 main.write_text(r"\errmessage{private excerpt}", encoding="ascii")
                 error = case_metrics(self.first, inspect_project(worker, assigned, CASE_TIMEOUT))
                 self.assertFalse(error["ok"] or error["pdf"])
@@ -228,6 +237,7 @@ class WorkerDeadlineTests(unittest.TestCase):
             ("sys.exit(2)", "worker_exit", False),
             ("sys.stdout.write('{'); sys.exit(2)", "worker_exit", False),
             ("print('{\"event\":\"disconnected\"}')", "worker_exit", False),
+            ("print('{\"event\":\"renderer_crash\"}')", "renderer_crash", False),
         ]:
             with self.subTest(action=action):
                 self.assertTrue(self.launch(action))
