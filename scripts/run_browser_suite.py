@@ -15,7 +15,7 @@ from threading import Thread
 
 from browser_pdf import verify_wrapper, wrapper_pages
 from fetch_corpus import DEFAULT_MANIFEST, DEFAULT_OUTPUT, ROOT, safe_extract, sha256
-from manifest import SHA256, read_manifest, select_cases
+from manifest import SHA256, read_manifest, select_cases, select_shard
 from page_alignment import MAX_PAGES
 from run_suite import manifest_digest, stop_case
 
@@ -239,6 +239,25 @@ def compare(rows, previous):
         "regressions": regressions,
         "recovered": recovered,
     }
+
+
+def summarize(rows, previous, edits=0, geometry=False):
+    summary = compare(rows, previous)
+    if geometry:
+        checks = [row["page_geometry"] for row in rows if row["ok"]]
+        summary["page_geometry"] = {
+            "documents": len(checks),
+            "pages": sum(check["pages"] for check in checks),
+            "max_error_pt": max((check["max_error_pt"] for check in checks), default=None),
+        }
+    if edits:
+        summary["edit_to_visible"] = edit_summary(rows, edits)
+        if any(row.get("edit_kind") == "pdf_range" for row in rows):
+            summary["edit_to_visible_by_kind"] = {
+                kind: edit_summary([row for row in rows if row.get("edit_kind", "word") == kind], edits)
+                for kind in ("word", "pdf_range")
+            }
+    return summary
 
 
 def failed(summary, strict, require_automatic=False):
@@ -512,6 +531,8 @@ def run_projects(args, downloads=None):
     projects, previous = select_projects(manifest, args.tier, args.case, baseline, args.failed_only, edits)
     if args.verify_included_pdf and not any(wrapper_pages(project) for project in projects):
         raise ValueError("--verify-included-pdf requires the pinned full-tier PDF wrapper")
+    # Shards after all checks of the selection, so that every shard can use the same options.
+    projects = select_shard(projects, args.shard_index, args.shard_count)
     viewer = args.latexd.resolve() / "web" / "apps" / "viewer"
     build = args.build or viewer / "build"
     config = {
@@ -537,6 +558,8 @@ def run_projects(args, downloads=None):
             report["verify_page_geometry"] = True
         if edits:
             report["visible_edits"] = edits
+        if args.shard_count > 1:
+            report.update(shard_index=args.shard_index, shard_count=args.shard_count)
         print(f"Chromium {boot['browser']}, WASI {boot['sha']}, viewer {boot['viewer_sha256']}", flush=True)
         for index, project in enumerate(projects, 1):
             if worker is None:
@@ -550,22 +573,7 @@ def run_projects(args, downloads=None):
             if row.get("stage") == "worker":
                 worker = None
             report["cases"].append(row)
-            summary = compare(report["cases"], previous)
-            if args.verify_page_geometry:
-                checks = [row["page_geometry"] for row in report["cases"] if row["ok"]]
-                summary["page_geometry"] = {
-                    "documents": len(checks),
-                    "pages": sum(check["pages"] for check in checks),
-                    "max_error_pt": max((check["max_error_pt"] for check in checks), default=None),
-                }
-            if edits:
-                summary["edit_to_visible"] = edit_summary(report["cases"], edits)
-                if any(row.get("edit_kind") == "pdf_range" for row in report["cases"]):
-                    summary["edit_to_visible_by_kind"] = {
-                        kind: edit_summary([row for row in report["cases"]
-                                            if row.get("edit_kind", "word") == kind], edits)
-                        for kind in ("word", "pdf_range")
-                    }
+            summary = summarize(report["cases"], previous, edits, args.verify_page_geometry)
             report["summary"] = summary
             temporary = args.output.with_suffix(args.output.suffix + ".tmp")
             temporary.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -589,6 +597,8 @@ def main():
     parser.add_argument("--corpus", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--tier", choices=("smoke", "full"), default="smoke")
     parser.add_argument("--case", action="append", default=[])
+    parser.add_argument("--shard-index", type=int, default=0)
+    parser.add_argument("--shard-count", type=int, default=1, help="Run every Nth project of the selection")
     parser.add_argument(
         "--case-timeout", type=int, default=CASE_TIMEOUT,
         help="Maximum seconds per browser attempt, including context cleanup (default 180)",

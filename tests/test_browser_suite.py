@@ -399,6 +399,7 @@ class WorkerDeadlineTests(unittest.TestCase):
             case=[], failed_only=False, case_timeout=0.4, latexd=root, build=None, url=None,
             strict=True, require_automatic=False, corpus=root, expected_viewer_sha256=None,
             verify_included_pdf=False, verify_page_geometry=False, visible_edits=0,
+            shard_index=0, shard_count=1,
         )
         self.boot = {
             "sha": "a" * 64, "viewer_sha256": "c" * 64,
@@ -463,6 +464,19 @@ class WorkerDeadlineTests(unittest.TestCase):
                 self.assertEqual(first["painted_pages"], 0)
                 self.assertEqual(report["summary"]["passed"], 1)
                 select_projects(self.manifest, "full", [], report, False)
+
+    def test_shards_split_the_selection_and_identify_themselves(self):
+        self.args.shard_count = 2
+        for index, key in enumerate(("1001.0010", "1001.0020")):
+            self.args.shard_index = index
+            self.assertFalse(self.launch(f"print({json.dumps(success())!r})"))
+            report = json.loads(self.args.output.read_bytes())
+            self.assertEqual([row["id"] for row in report["cases"]], [key])
+            self.assertEqual((report["shard_index"], report["shard_count"]), (index, 2))
+            self.assertEqual(report["selected"], 1)
+        self.args.shard_index = 2
+        with self.assertRaisesRegex(ValueError, "shard_index"):
+            self.launch("sys.exit(2)")
 
     def test_case_deadline_still_bounds_the_entire_visible_edit_attempt(self):
         self.args.visible_edits = 1
