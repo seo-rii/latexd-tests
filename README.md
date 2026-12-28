@@ -40,9 +40,9 @@ is reported only as totals and is never used to debug. See
 ## Local use
 
 Prerequisites are Python 3.11+, a stable Rust toolchain, and Poppler utilities
-(`pdftotext`, `pdfinfo`, and `pdftoppm`). The smoke tier downloads ten fixed,
-cross-domain paper versions and runs latexd's PDF text, page-count, all-page
-raster, and resource-bound oracle:
+(`pdftotext`, `pdfinfo`, `pdftoppm`, and `pdftohtml`). The smoke tier downloads
+ten fixed, cross-domain paper versions and runs latexd's PDF text, page-count,
+all-page raster, and resource-bound oracle:
 
 ```bash
 python3 scripts/validate_manifest.py

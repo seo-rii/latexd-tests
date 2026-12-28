@@ -103,7 +103,8 @@ reference: some references have blank pages or text in clipped figures too.
 The checks see what is in the PDF. They miss images and rules outside the page,
 and symbols that latexd replaces when it writes the PDF. Poppler also reports
 text that an embedded figure clips. Such labels count as overflow although a
-reader does not see them.
+reader does not see them. A line of spaces does not count, but spaces at the end
+of a line do. Poppler gives no length for rotated text, so only its start counts.
 
 ## Citation numbers
 
@@ -118,8 +119,9 @@ is still the gate, and the aggregate prints both side by side.
 ## Content class budgets
 
 The manifest gives every paper a [`content_class`](licensed-corpus-curation.md#content-classes)
-and `content_class_budgets` a budget for every class. All values are relative to
-the reference PDF:
+and `content_class_budgets` a budget for every class. The budget applies to
+calibrated and discovery papers alike. All values are relative to the reference
+PDF:
 
 | Budget | Finding | Text | Figures | Math | Bibliography |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -136,10 +138,10 @@ unique-token metrics miss. It has no upper limit, so leaked text can hide a
 loss.
 
 `token_coverage_below_budget` compares `pdflatex_unique_token_coverage` with the
-class budget. A paper's own `min_pdflatex_unique_token_coverage` is a second gate
-with its own finding, so allowing one of them does not switch off the other. A
-paper that misses a budget needs a reviewed `allowed_findings` entry. A manifest
-without `content_class_budgets` has no page gates. The aggregate
+class budget. A paper's own `min_pdflatex_unique_token_coverage` is a second
+gate with its own finding, so allowing one of them does not switch off the
+other. A paper that misses a budget needs a reviewed `allowed_findings` entry. A
+manifest without `content_class_budgets` has no page gates. The aggregate
 recomputes every finding from the numbers and prints totals by class.
 
 ### Reviewed findings of these gates

@@ -67,11 +67,14 @@ python3 scripts/classify_content.py          # compare with the manifest
 python3 scripts/classify_content.py --write  # update it
 ```
 
-The refresh below classifies new versions and verified artifacts itself.
+The command needs Poppler and the full corpus of `fetch_corpus.py --tier full`.
+It stops if a paper is missing or its PDF is not the pinned one. The refresh
+below classifies new versions and verified artifacts itself.
 
 ## Refreshing pins
 
-The curation tool uses only Python's standard library and official arXiv pages:
+The curation tool uses Python's standard library and official arXiv pages. It
+needs Poppler only to classify a new or verified PDF:
 
 ```bash
 python3 scripts/refresh_licensed_manifest.py --check-selection --force-metadata
@@ -130,8 +133,9 @@ python3 scripts/baseline_known_findings.py /tmp/latexd-tests-full --write
 The tool refuses incomplete report sets, calibrated-case regressions, process
 failures, and fidelity-evaluation failures. It never changes the
 `allowed_findings` of a calibrated case. Those are edited by hand after a
-review, and any other finding of the case is a regression. For a known build failure it stores
-one corpus-wide rare diagnostic fingerprint in addition to the finding name.
-Consequently, a new failure, changed failure class, or changed build diagnostic
-still fails CI. A case that starts passing is accepted automatically and its
-obsolete baseline can be removed by the next reviewed refresh.
+review, and any other finding of the case is a regression. For a known build
+failure it stores one corpus-wide rare diagnostic fingerprint in addition to the
+finding name. Consequently, a new failure, changed failure class, or changed
+build diagnostic still fails CI. A case that starts passing is accepted
+automatically and its obsolete baseline can be removed by the next reviewed
+refresh.
