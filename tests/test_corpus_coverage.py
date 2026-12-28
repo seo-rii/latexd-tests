@@ -19,6 +19,13 @@ from page_alignment import METHOD, alignment_metrics  # noqa: E402
 from run_suite import DEFAULT_MANIFEST, checkout_revision, manifest_digest, write_summary  # noqa: E402
 
 
+def region(tokens: int, unique: int, common: int) -> dict:
+    return {
+        f"{prefix}{name}_count": value for prefix in ("", "normalized_")
+        for name, value in (("token", tokens), ("unique_token", unique), ("common_unique_token", common))
+    }
+
+
 def measured(case: dict) -> dict:
     return {
         "arxiv_id": case["arxiv_id"],
@@ -32,6 +39,10 @@ def measured(case: dict) -> dict:
             "status": "pass", "latexd_width_pt": 612, "latexd_height_pt": 792,
             "oracle_width_pt": 612, "oracle_height_pt": 792,
             "ink_bbox_ratio": 0.98, "ink_pixel_ratio": 1.25,
+        },
+        "text_regions": {
+            "oracle_unique_token_count": 10, "oracle_normalized_unique_token_count": 9,
+            "regions": {"body": region(12, 8, 6), "references": region(4, 4, 1)},
         },
         "pdf_comparison": {
             "page_count": {"latexd": 2, "pdflatex": 2, "absolute_delta": 0},
@@ -233,11 +244,40 @@ class CorpusCoverageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "undeclared"):
             self.merge()
 
+    def test_region_counts_are_pooled_and_name_the_weak_part(self):
+        self.first["text_regions"]["regions"]["fallback"] = region(3, 2, 0)
+        result = self.merge()
+        self.assertEqual(result["cases"][0]["text_regions"], self.first["text_regions"])
+        totals = result["summary"]["text_regions"]
+        self.assertEqual(totals["body"]["papers"], 100)
+        self.assertEqual(totals["body"]["token_count"], 1200)
+        self.assertEqual(totals["body"]["found_ratio"], 0.75)
+        self.assertEqual(totals["references"]["normalized_found_ratio"], 0.25)
+        self.assertEqual((totals["fallback"]["papers"], totals["fallback"]["found_ratio"]), (1, 0.0))
+        self.assertEqual((totals["table"]["papers"], totals["table"]["found_ratio"]), (0, None))
+        self.assertIn("| Initial | references | 100 | 400 | 400 | 0.250 | 0.250 |", markdown(result))
+
+    def test_malformed_region_counts_are_rejected(self):
+        data = self.first["text_regions"]
+        body = data["regions"]["body"]
+        for target, change in (
+            (data, {"regions": {"secret heading": body}}), (data, {"regions": []}),
+            (data, {"oracle_unique_token_count": 5}), (data, {"oracle_unique_token_count": None}),
+            (data, {"excerpt": "private excerpt"}), (data["regions"], {"body": None}),
+            (body, {"common_unique_token_count": 9}), (body, {"unique_token_count": 13}),
+            (body, {"token_count": 12.0}), (body, {"normalized_token_count": -1}),
+            (body, {"extra_token_sample": ["private"]}),
+        ):
+            with self.subTest(change=change), patch.dict(target, change), self.assertRaises(ValueError):
+                self.merge()
+        with patch.dict(self.first, text_regions=None), self.assertRaises(ValueError):
+            self.merge()
+
     def test_summaries_from_before_the_oracle_details_still_combine(self):
         for shard in self.shards:
             del shard["run"]["oracle_details"]
             for row in shard["cases"]:
-                del row["first_page_raster"]
+                del row["first_page_raster"], row["text_regions"]
         result = self.merge()
         self.assertEqual(result["summary"]["clean"], 100)
         self.assertNotIn("First-page raster", markdown(result))

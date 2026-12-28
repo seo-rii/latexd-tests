@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 
 from manifest import FINDINGS, read_manifest, select_cases, select_shard
-from oracle_details import METHOD as ORACLE_DETAILS, first_page_raster
+from oracle_details import METHOD as ORACLE_DETAILS, first_page_raster, text_regions
 from page_alignment import METHOD
 from pdf_diff import compare_pdfs, evaluate_pdf_comparison
 
@@ -93,6 +93,7 @@ def write_summary(report: dict[str, object], output: Path) -> None:
                     "render_mode",
                     "expected_render_mode",
                     "first_page_raster",
+                    "text_regions",
                     "pdf_comparison",
                     "metric_findings",
                     "unexpected_findings",
@@ -207,6 +208,7 @@ def read_oracle_case(path: Path, case: dict[str, object]) -> dict[str, object]:
     if report.get("page_count_within_tolerance") is not None and type(report["page_count_within_tolerance"]) is not bool:
         raise ValueError("invalid oracle page_count_within_tolerance")
     first_page_raster(report)
+    text_regions(report)
     return report
 
 
@@ -462,6 +464,7 @@ def main() -> None:
         for field in ("title", "license", "field", "primary_category", "fidelity_profile"):
             case_report[field] = case.get(field)
         case_report["first_page_raster"] = first_page_raster(case_report)
+        case_report["text_regions"] = text_regions(case_report)
         unexpected = unexpected_findings(case, case_report)
         case_report["unexpected_findings"] = sorted(unexpected)
         reports.append(case_report)

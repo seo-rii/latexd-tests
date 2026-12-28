@@ -72,6 +72,17 @@ The aggregator rejects a status that does not follow from the sizes, the ratios
 and the paper's `min_first_page_ink_ratio`, or that contradicts the finding. It
 counts the statuses and lists the numbers of every paper that did not pass.
 
+## Text by region
+
+`text_regions` holds the token counts that the oracle takes from the Document IR
+for front matter, abstract, body, captions, tables, references and fallback
+text. For each region it gives all tokens, unique tokens and the unique tokens
+that also occur anywhere in the reference PDF, raw and after the oracle's own
+normalization. The numbers of unique tokens in the reference are next to them.
+A region with few common tokens shows where wrong text comes from. It does not
+show missing text, because the reference PDF has no regions. The aggregate adds
+the counts of all papers up and prints them by region.
+
 ## Page correspondence
 
 An inserted page can lower the ink overlap of every later page. The licensed

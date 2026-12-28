@@ -10,7 +10,8 @@ from pathlib import Path
 
 from manifest import FINDINGS, RENDER_MODES, read_manifest, select_cases, select_shard
 from oracle_details import (
-    METHOD as ORACLE_DETAILS, RASTER_STATUSES, checked_first_page_raster, raster_status_matches,
+    METHOD as ORACLE_DETAILS, RASTER_STATUSES, checked_first_page_raster, checked_text_regions,
+    raster_status_matches, region_totals,
 )
 from page_alignment import (
     MAX_PAGES, MAX_TOKENS, METHOD, MIN_COMMON, MIN_DICE, UNAVAILABLE, alignment_metrics,
@@ -171,8 +172,10 @@ def checked_case(case: dict, report: dict, run: dict) -> dict:
         require("page_alignment" not in comparison, "undeclared page alignment")
     if "oracle_details" in run:
         row["first_page_raster"] = checked_raster_cause(case, report)
+        row["text_regions"] = checked_text_regions(report["text_regions"])
     else:
-        require(report.get("first_page_raster") is None, "undeclared oracle details")
+        details = [report.get("first_page_raster"), report.get("text_regions")]
+        require(details == [None, None], "undeclared oracle details")
     row.update(
         render_mode=mode, internal_page_count=actual, oracle_page_count=reference,
         common_pages=common, unmatched_pages=abs(actual - reference),
@@ -213,6 +216,7 @@ def totals(rows: list[dict]) -> dict:
     }
     causes = [row["first_page_raster"]["status"] for row in measured if "first_page_raster" in row]
     result["first_page_raster"] = {status: causes.count(status) for status in RASTER_STATUSES}
+    result["text_regions"] = region_totals([row["text_regions"] for row in measured if "text_regions" in row])
     return result
 
 
@@ -328,6 +332,24 @@ def raster_markdown(result: dict, groups: dict) -> list[str]:
     return lines
 
 
+def region_markdown(groups: dict) -> list[str]:
+    lines = [
+        "### Text by region of the Document IR",
+        "",
+        "| Scope | Region | Papers | Tokens | Unique tokens | Found in the oracle | Found after normalization |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for label, entry in groups.items():
+        for region, data in entry["text_regions"].items():
+            ratios = [data["found_ratio"], data["normalized_found_ratio"]]
+            shares = " | ".join("n/a" if value is None else f"{value:.3f}" for value in ratios)
+            lines.append(
+                f"| {label} | {region.replace('_', ' ')} | {data['papers']} | {data['token_count']} "
+                f"| {data['unique_token_count']} | {shares} |"
+            )
+    return [*lines, ""]
+
+
 def markdown(result: dict) -> str:
     lines = [
         f"## {'Holdout' if result.get('purpose') == 'holdout' else 'Licensed'} corpus ({result['tier']})",
@@ -368,6 +390,7 @@ def markdown(result: dict) -> str:
         lines.extend(["", "Page totals and medians cover scored PDFs only. Gates use the original page indices.", ""])
     if result["oracle_details"]:
         lines.extend(raster_markdown(result, groups))
+        lines.extend(region_markdown(groups))
     for change in result["rechecks"]:
         updated = change["recheck"]
         lines.append(f"- Rechecked {updated['arxiv_id']}{updated['version']} at `{updated['latexd_revision']}`")

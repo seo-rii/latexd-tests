@@ -30,7 +30,7 @@ from manifest import (  # noqa: E402
     select_shard,
     validate_manifest,
 )
-from oracle_details import first_page_raster  # noqa: E402
+from oracle_details import first_page_raster, text_regions  # noqa: E402
 from pdf_diff import (  # noqa: E402
     GrayscaleRaster,
     compare_pdfs,
@@ -292,6 +292,20 @@ def raw_raster(**changes) -> dict[str, object]:
     }
 
 
+def raw_regions(**changes) -> dict[str, object]:
+    """The region part of a raw oracle report, with text samples that must not be exported."""
+    entry = {
+        "kind": "caption", "token_count": 7, "unique_token_count": 5, "common_unique_token_count": 4,
+        "normalized_token_count": 7, "normalized_unique_token_count": 6,
+        "normalized_common_unique_token_count": 6, "common_unique_token_ratio": 0.8,
+        "extra_token_sample": ["secret"], **changes,
+    }
+    return {
+        "internal_document_ir": "/private/document-ir.json", "ir_structure_slices": [entry],
+        "oracle_unique_token_count": 20, "oracle_normalized_unique_token_count": 18,
+    }
+
+
 class OracleReportTests(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
@@ -347,6 +361,9 @@ class OracleReportTests(unittest.TestCase):
             {**case, **raw_raster(status="page_size_mismatch")},
             {**case, **raw_raster(internal_to_oracle_ink_pixel_ratio="/private/source.tex")},
             {**case, **raw_raster(), "internal_first_page_raster_smoke": None},
+            {**case, **raw_regions(kind="/private/source.tex")},
+            {**case, **raw_regions(unique_token_count="/private/source.tex")},
+            {**case, **raw_regions(), "oracle_unique_token_count": None},
         ):
             invalid.append(json.dumps({"cases": [entry]}).encode())
         for payload in invalid:
@@ -372,6 +389,28 @@ class OracleReportTests(unittest.TestCase):
         )
         # A failed build has no raster. The key stays, so that a reader sees the gap.
         self.assertIsNone(first_page_raster({**raw_raster(), "first_page_raster_gross": None}))
+
+    def test_region_counts_leave_the_text_samples_behind(self) -> None:
+        self.assertEqual(
+            text_regions(raw_regions()),
+            {
+                "oracle_unique_token_count": 20, "oracle_normalized_unique_token_count": 18,
+                "regions": {
+                    "caption": {
+                        "token_count": 7, "unique_token_count": 5, "common_unique_token_count": 4,
+                        "normalized_token_count": 7, "normalized_unique_token_count": 6,
+                        "normalized_common_unique_token_count": 6,
+                    }
+                },
+            },
+        )
+        # An included PDF is a Document IR without text. A failed build has no Document IR.
+        self.assertEqual(text_regions({**raw_regions(), "ir_structure_slices": []})["regions"], {})
+        self.assertIsNone(text_regions({"internal_document_ir": None, "ir_structure_slices": []}))
+        repeated = raw_regions()
+        repeated["ir_structure_slices"] *= 2
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            text_regions(repeated)
 
     def test_only_successful_invocation_publishes_matching_raw_diagnostics(self) -> None:
         failure = {**self.case, "metric_findings": ["build_failed"], "internal_diagnostics": ["missing.sty"]}
