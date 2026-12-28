@@ -22,6 +22,7 @@ from manifest import (  # noqa: E402
 )
 from refresh_licensed_manifest import DEFAULT_CASE_CONTRACT  # noqa: E402
 from run_suite import DEFAULT_MANIFEST, manifest_digest  # noqa: E402
+import test_corpus_coverage  # noqa: E402
 from test_corpus_coverage import measured  # noqa: E402
 
 
@@ -42,14 +43,13 @@ class CalibrationTests(unittest.TestCase):
         )
         self.before = copy.deepcopy(self.manifest)
         cases = select_cases(self.manifest, "full", set())
+        # Take the settings that belong to the rows of measured().
+        corpus = test_corpus_coverage.CorpusCoverageTests()
+        corpus.setUp()
         shard = {
             "schema_version": 1, "shard_index": 0, "shard_count": 1,
             "cases": [measured(case) for case in cases],
-            "run": {
-                "tier": "full", "latexd_revision": "a" * 40, "suite_revision": "b" * 40,
-                "manifest_sha256": manifest_digest(self.manifest), "raster_dpi": 36,
-                "case_timeout_seconds": 300, "memory_limit_mib": 3072,
-            },
+            "run": dict(corpus.run, manifest_sha256=manifest_digest(self.manifest)),
         }
         # Start from the real aggregator, so that a renamed metric fails here.
         self.runs = [aggregate(self.manifest, "full", [shard], []) for _ in range(2)]

@@ -26,6 +26,7 @@ from manifest import (  # noqa: E402
 )
 from refresh_licensed_manifest import DEFAULT_CASE_CONTRACT, read_seed  # noqa: E402
 from run_suite import DEFAULT_MANIFEST, manifest_digest  # noqa: E402
+import test_corpus_coverage  # noqa: E402
 from test_corpus_coverage import measured  # noqa: E402
 
 
@@ -237,14 +238,13 @@ class PinnedHoldoutTests(unittest.TestCase):
 class HoldoutReportTests(unittest.TestCase):
     def setUp(self):
         self.manifest = as_holdout()
+        # Take the settings that belong to the rows of measured().
+        corpus = test_corpus_coverage.CorpusCoverageTests()
+        corpus.setUp()
         self.shard = {
             "schema_version": 1, "shard_index": 0, "shard_count": 1,
             "cases": [measured(case) for case in self.manifest["cases"]],
-            "run": {
-                "tier": "full", "latexd_revision": "a" * 40, "suite_revision": "b" * 40,
-                "manifest_sha256": manifest_digest(self.manifest), "raster_dpi": 36,
-                "case_timeout_seconds": 300, "memory_limit_mib": 3072,
-            },
+            "run": dict(corpus.run, manifest_sha256=manifest_digest(self.manifest)),
         }
         self.shard["cases"][4].update(
             metric_findings=["build_failed"], unexpected_findings=["build_failed"], pdf_comparison=None,
