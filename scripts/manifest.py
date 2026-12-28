@@ -20,7 +20,7 @@ SHA256 = re.compile(r"^[0-9a-f]{64}$")
 FIELD = re.compile(r"^[a-z][a-z0-9_]*$")
 ARXIV_CATEGORY = re.compile(r"^[a-z-]+(?:\.[A-Za-z-]+)?$")
 TIERS = {"smoke", "full"}
-PURPOSES = {"compatibility_oracle", "renderer_benchmark"}
+PURPOSES = {"compatibility_oracle", "holdout", "renderer_benchmark"}
 RENDER_MODES = {"semantic_layout", "included_pdf_passthrough", "mixed"}
 FIDELITY_PROFILES = {"calibrated", "discovery"}
 OPTIONAL_FIDELITY_THRESHOLDS = (
@@ -83,7 +83,7 @@ def validate_manifest(payload: object) -> None:
         raise ManifestError("artifact_policy must be remote_only")
     purpose = payload.get("purpose", "compatibility_oracle")
     if purpose not in PURPOSES:
-        raise ManifestError("purpose must be compatibility_oracle or renderer_benchmark")
+        raise ManifestError("purpose must be compatibility_oracle, holdout or renderer_benchmark")
     if purpose == "renderer_benchmark":
         if payload.get("latex_engine") != "pdflatex":
             raise ManifestError("renderer benchmark latex_engine must be pdflatex")
@@ -94,10 +94,12 @@ def validate_manifest(payload: object) -> None:
         raise ManifestError("cases must be a non-empty array")
 
     coverage_contract = payload.get("coverage_contract")
+    if purpose == "holdout" and coverage_contract is None:
+        raise ManifestError("a holdout needs a coverage_contract")
     required_field_counts: dict[str, int] | None = None
     if coverage_contract is not None:
-        if purpose != "compatibility_oracle" or not isinstance(coverage_contract, dict):
-            raise ManifestError("coverage_contract is only valid for compatibility oracles")
+        if purpose == "renderer_benchmark" or not isinstance(coverage_contract, dict):
+            raise ManifestError("coverage_contract is only valid for corpus oracles")
         exact_case_count = coverage_contract.get("exact_case_count")
         if (
             not isinstance(exact_case_count, int)
@@ -170,6 +172,9 @@ def validate_manifest(payload: object) -> None:
                 raise ManifestError(
                     f"{label}: fidelity_profile must be calibrated or discovery"
                 )
+
+        if purpose == "holdout":
+            _validate_holdout_case(case, label)
 
         pinned = f"{arxiv_id}{version}"
         _validate_arxiv_url(case.get("source_url"), pinned, "e-print", label)
@@ -290,6 +295,20 @@ def select_shard(
     if not selected:
         raise ManifestError("shard contains no cases")
     return selected
+
+
+def _validate_holdout_case(case: dict[str, object], label: str) -> None:
+    """A floor or a reviewed finding for one paper means that somebody looked at it."""
+    if case.get("fidelity_profile") != "discovery":
+        raise ManifestError(f"{label}: a holdout paper must stay a discovery case")
+    tuned = {
+        *OPTIONAL_FIDELITY_THRESHOLDS,
+        "expected_render_mode",
+        "allowed_findings",
+        "allowed_build_failure_diagnostics",
+    }
+    if tuned & set(case):
+        raise ManifestError(f"{label}: a holdout paper cannot have its own gates")
 
 
 def _validate_arxiv_url(value: object, pinned: str, endpoint: str, label: str) -> None:

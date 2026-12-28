@@ -126,13 +126,15 @@ def safe_key(arxiv_id: str) -> str:
     return arxiv_id.replace("/", "__")
 
 
-def fetch_file(url: str, target: Path, *, force: bool) -> bool:
+def fetch_file(
+    url: str, target: Path, *, force: bool, user_agent: str = USER_AGENT
+) -> bool:
     if target.is_file() and not force:
         return False
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_suffix(target.suffix + ".tmp")
     temporary.unlink(missing_ok=True)
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    request = urllib.request.Request(url, headers={"User-Agent": user_agent})
     for attempt in range(5):
         try:
             with urllib.request.urlopen(request, timeout=180) as response, temporary.open("wb") as output:
@@ -518,7 +520,7 @@ def main() -> None:
         "schema_version": 1,
         "suite_license": "MIT",
         "artifact_policy": "remote_only",
-        "purpose": "compatibility_oracle",
+        "purpose": seed.get("purpose", "compatibility_oracle"),
         "coverage_contract": {
             "exact_case_count": seed["target_case_count"],
             "field_counts": field_counts,
