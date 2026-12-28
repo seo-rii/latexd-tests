@@ -225,7 +225,7 @@ python3 scripts/calibrate_fidelity.py artifacts/run-1.json artifacts/run-2.json
 python3 scripts/calibrate_fidelity.py artifacts/run-1.json artifacts/run-2.json --write
 ```
 
-The first command only prints the changes. For each paper the script takes the
+The first command only prints a summary. For each paper the script takes the
 worst value of all runs and leaves a fixed headroom of 0.02 for the ratios and
 one page for the page-count difference. Ratios are rounded down to three
 decimals. It writes the page limit, both text coverages, Jaccard, mean IoU and
@@ -238,7 +238,8 @@ The script changes nothing in these cases:
 
 - The aggregates differ in latexd commit, suite commit, manifest, tier or DPI,
   or one of them contains rechecks.
-- A run has a finding that no one has reviewed, apart from a missed floor.
+- A run has a finding that no one has reviewed, apart from a missed floor of
+  the paper.
 - The render mode of a paper changed.
 - A run misses an existing floor. After a review, name the paper with
   `--loosen ARXIV_ID` to lower only the floors that it misses.

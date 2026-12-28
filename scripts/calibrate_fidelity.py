@@ -27,12 +27,12 @@ RATIO_FIELDS = {
 OPTIONAL_FIELDS = {"min_page_ink_iou": "min_ink_iou"}
 # Findings of the floors above. Any other new finding blocks the calibration.
 FLOOR_FINDINGS = {
-    "page_count_out_of_tolerance",
-    "pdflatex_unique_token_coverage_below_threshold",
-    "latexd_unique_token_coverage_below_threshold",
-    "unique_token_jaccard_below_threshold",
-    "mean_page_ink_iou_below_threshold",
-    "page_ink_iou_below_threshold",
+    "page_count_out_of_tolerance": PAGE_FIELD,
+    "pdflatex_unique_token_coverage_below_threshold": "min_pdflatex_unique_token_coverage",
+    "latexd_unique_token_coverage_below_threshold": "min_latexd_unique_token_coverage",
+    "unique_token_jaccard_below_threshold": "min_unique_token_jaccard",
+    "mean_page_ink_iou_below_threshold": "min_mean_page_ink_iou",
+    "page_ink_iou_below_threshold": "min_page_ink_iou",
 }
 SAME_RUN = (
     "schema_version", "tier", "manifest_sha256", "suite_revision", "initial_latexd_revision", "raster_dpi",
@@ -100,7 +100,8 @@ def calibrate(manifest: dict, runs: list[dict], loosen: set[str]) -> dict:
     for case, *rows in zip(cases, *(run["cases"] for run in runs), strict=True):
         name = case["arxiv_id"]
         findings = {finding for row in rows for finding in row["metric_findings"]}
-        unreviewed = {finding for row in rows for finding in row["unexpected_findings"]} - FLOOR_FINDINGS
+        unexpected = {finding for row in rows for finding in row["unexpected_findings"]}
+        unreviewed = unexpected - FLOOR_FINDINGS.keys()
         if unreviewed:
             blocked.append(f"{name}: unreviewed {', '.join(sorted(unreviewed))}")
             continue
@@ -123,12 +124,16 @@ def calibrate(manifest: dict, runs: list[dict], loosen: set[str]) -> dict:
                 missed[field] = update[field] = floor
                 if name not in loosen:
                     blocked.append(f"{name}: {field} is {current}, measured {worst}")
+        # A floor finding without a missed floor of the paper has another cause.
+        unexplained = {finding for finding in unexpected if FLOOR_FINDINGS[finding] not in missed}
+        if unexplained:
+            blocked.append(f"{name}: unreviewed {', '.join(sorted(unexplained))}")
         if name in loosen and not missed:
             blocked.append(f"{name}: all floors hold, nothing to loosen")
         if missed:
             summary["loosened"][name] = missed
         # A reviewed limitation stays visible as a discovery case, with floors.
-        if case.get("allowed_findings") or findings - FLOOR_FINDINGS:
+        if case.get("allowed_findings") or findings - FLOOR_FINDINGS.keys():
             summary["still_discovery"].append(name)
         else:
             update["fidelity_profile"] = "calibrated"

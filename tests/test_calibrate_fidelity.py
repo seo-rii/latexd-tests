@@ -158,6 +158,15 @@ class CalibrationTests(unittest.TestCase):
                     self.calibrate()
                 self.assertEqual(self.manifest, self.before)
 
+    def test_a_floor_finding_needs_a_missed_floor_of_the_paper(self):
+        # The discovery paper has no Jaccard floor, so something else failed.
+        findings = ["unique_token_jaccard_below_threshold"]
+        self.row(0, self.discovery).update(metric_findings=findings, unexpected_findings=findings)
+        for loosen in ((), (self.discovery,)):
+            with self.assertRaisesRegex(ValueError, f"{self.discovery}: unreviewed unique_token_jaccard"):
+                self.calibrate(*loosen)
+            self.assertEqual(self.manifest, self.before)
+
     def test_reviewed_limitations_get_floors_but_stay_discovery_cases(self):
         name, allowed = self.discovery, ["first_page_raster_gross_failure"]
         self.cases[name]["allowed_findings"] = allowed
