@@ -135,7 +135,9 @@ metadata, counts and timings. It excludes source text, local paths and PDFs.
 Without a baseline, any failure returns a nonzero status. With a baseline,
 the gate catches lost successes, lost automatic selections and changed failure
 stages or classes per project. Use `--strict` to also fail on unchanged failures.
-The report is updated after each project. Interrupted runs with fewer rows than
+Add `--require-automatic` to fail when any entry needs manual selection, even
+if the retry produces a PDF. Combine both flags to require a fully automatic
+build of every selected project. The report is updated after each project. Interrupted runs with fewer rows than
 `selected` cannot be used as baselines.
 
 Set `LATEXD_BROWSER_VIEWER=../latexd/web/apps/viewer` when running

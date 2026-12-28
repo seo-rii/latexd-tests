@@ -126,8 +126,12 @@ def compare(rows, previous):
     }
 
 
-def failed(summary, strict):
-    return bool(summary["regressions"]) or (strict and summary["passed"] != summary["total"])
+def failed(summary, strict, require_automatic=False):
+    return (
+        bool(summary["regressions"])
+        or (strict and summary["passed"] != summary["total"])
+        or (require_automatic and summary["automatic"] != summary["total"])
+    )
 
 
 def exchange(worker, message):
@@ -209,7 +213,7 @@ def run(args):
         if worker.wait():
             raise RuntimeError("browser worker exited with an error")
     print(json.dumps(summary))
-    return failed(summary, args.strict or baseline is None)
+    return failed(summary, args.strict or baseline is None, args.require_automatic)
 
 
 def main():
@@ -225,6 +229,10 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / "artifacts" / "browser.json")
     parser.add_argument("--baseline", type=Path, help="Compare against a previous browser report")
     parser.add_argument("--failed-only", action="store_true", help="Rerun baseline failures only")
+    parser.add_argument(
+        "--require-automatic", action="store_true",
+        help="Fail if any project needs a manual entry selection",
+    )
     parser.add_argument("--strict", action="store_true", help="Fail on any remaining failure")
     try:
         return int(run(parser.parse_args()))

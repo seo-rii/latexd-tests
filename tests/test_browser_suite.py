@@ -90,6 +90,14 @@ class BrowserSuiteTests(unittest.TestCase):
         self.assertFalse(failed(unchanged, strict=False))
         self.assertTrue(failed(unchanged, strict=True))
 
+    def test_automatic_gate_counts_manual_recovery_even_without_a_baseline(self):
+        manual = dict(self.rows[1], automatic=False, manual=True)
+        summary = compare([manual], {})
+        self.assertFalse(failed(summary, strict=True))
+        self.assertTrue(failed(summary, strict=True, require_automatic=True))
+        automatic = compare([self.rows[1]], {})
+        self.assertFalse(failed(automatic, strict=True, require_automatic=True))
+
     def test_only_legacy_reports_allow_refined_classification(self):
         _, previous = self.select()
         refined = dict(self.rows[0], category="failed to read")
