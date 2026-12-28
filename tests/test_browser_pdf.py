@@ -171,11 +171,16 @@ class IncludedPdfTests(unittest.TestCase):
         (project / "main.tex").write_text(source, encoding="ascii")
         worker, _ = start_worker({"viewer": str(viewer), "build": str(viewer / "build")}, None)
         try:
-            message = dict(folder=str(project), entry="main.tex", includedPages=3, proof=str(self.root))
+            message = dict(
+                folder=str(project), entry="main.tex", includedPages=3, proof=str(self.root),
+                verifyPageGeometry=True,
+            )
             result = inspect_project(worker, message, CASE_TIMEOUT)
             row = case_metrics(self.wrapper, result, edits=1)
             self.assertTrue(row["automatic"] and row["ok"], row)
             self.assertEqual(result["included_images"], 3)
+            self.assertEqual(result["page_geometry"]["pages"], 3)
+            self.assertEqual(result["edited_page_geometry"]["pages"], 2)
             self.assertEqual(row["samples"][0][0], 3)
             check_wrapper(row, result, project, self.root, 3)
             self.assertTrue(row["ok"], row)
@@ -185,5 +190,74 @@ class IncludedPdfTests(unittest.TestCase):
                 self.assertEqual([page["source_page"] for page in scores], expected)
             self.assertNotIn("panels", json.dumps(row))
             self.assertEqual((project / "main.tex").read_text(encoding="ascii"), source)
+        finally:
+            stop_worker(worker, force=False)
+
+    @unittest.skipUnless(shutil.which("pdfinfo") and VIEWER, "requires pdfinfo and Chromium")
+    def test_geometry_checks_every_svg_and_downloaded_page(self):
+        viewer = Path(VIEWER).resolve()
+        project = self.root / "project"
+        project.mkdir()
+        (self.root / "wasi").mkdir()
+        (self.root / "wasi/test.wasm").write_bytes(b"module")
+        # The temporary viewer switches one sheet at a time and still presents
+        # an apparently valid PDF blob even in the malformed-download case.
+        markup = """
+            <input type="file" webkitdirectory>
+            <select aria-label="LaTeX file"><option>main.tex</option></select>
+            <div class="editor-status__badge--saved">Saved</div>
+            <div aria-label="WebAssembly document preview">
+              <a download="private.pdf" href="#">Download PDF</a>
+              <div id="panels"></div>
+            </div>
+            <script>
+              const preview = document.querySelector("[aria-label='WebAssembly document preview']");
+              function render(widths, declared) {
+                preview.dataset.pageIds = widths.map((_, i) => i + 1).join(",");
+                preview.dataset.pageSizes = declared;
+                document.querySelector("#panels").innerHTML = widths.map((w, i) =>
+                  '<article class="display-list-page" data-page-id="' + (i + 1) + '">' +
+                  '<svg viewBox="0 0 ' + w + ' 792" width="60" height="72">' +
+                  '<rect width="30" height="30"/></svg></article>').join("");
+              }
+              fetch("wasi/test.wasm").then(() => {
+                render([612], "612x792");
+                preview.dataset.buildRevision = "1";
+              });
+              document.querySelector("input").onchange = async event => {
+                const { widths, declared, invalid } = JSON.parse(await event.target.files[0].text());
+                render(widths, declared);
+                const bytes = invalid ? "%PDF-" + "a".repeat(300) + "%%EOF" : OWNED_PDF;
+                const blob = new Blob([bytes], { type: "application/pdf" });
+                preview.querySelector("a").href = URL.createObjectURL(blob);
+                preview.dataset.buildRevision = "2";
+              };
+            </script>
+        """.replace("OWNED_PDF", json.dumps(panel_pdf().decode("ascii")))
+        (self.root / "index.html").write_text(markup, encoding="ascii")
+        worker, _ = start_worker({"viewer": str(viewer), "build": str(self.root)}, None)
+        try:
+            message = dict(folder=str(project), entry="main.tex", verifyPageGeometry=True)
+            sizes = "612x792,612x792,612x792"
+            for widths, declared, category in [
+                ([612] * 3, sizes, None),
+                ([612, 612.03, 612], sizes, None),
+                ([612, 612.06, 612], sizes, "dimensions"),
+                ([612, 611.96, 612], "612x792,612.04x792,612x792", "dimensions"),
+                ([612, 700, 612], "612x792,700x792,612x792", "dimensions"),
+                ([612] * 3, "612x792,NaNx792,612x792", "metadata"),
+                ([612] * 3, "612x792,612x792", "metadata"),
+                ([612] * 2, "612x792,612x792", "page_count"),
+                ([612] * 3, sizes, "pdfinfo"),
+            ]:
+                payload = dict(widths=widths, declared=declared, invalid=category == "pdfinfo")
+                (project / "main.tex").write_text(json.dumps(payload), encoding="ascii")
+                result = inspect_project(worker, message, CASE_TIMEOUT)
+                self.assertNotIn("private", json.dumps(result))
+                if category:
+                    self.assertEqual((result.get("stage"), result.get("category")), ("page_geometry", category))
+                else:
+                    self.assertEqual(result["page_geometry"]["pages"], 3)
+                    self.assertLessEqual(result["page_geometry"]["max_error_pt"], 0.05)
         finally:
             stop_worker(worker, force=False)

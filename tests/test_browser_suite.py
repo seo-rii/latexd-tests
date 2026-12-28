@@ -205,6 +205,7 @@ class BrowserSuiteTests(unittest.TestCase):
                     measure(None, corpus, project)
                 send.assert_called_once()
                 self.assertNotIn("edits", send.call_args.args[1])
+                self.assertNotIn("verifyPageGeometry", send.call_args.args[1])
                 archive.write_bytes(source)
                 send.side_effect = None
                 send.return_value = dict(success(), samples=[[3, 1, 2, 3, 6]])
@@ -370,7 +371,7 @@ class WorkerDeadlineTests(unittest.TestCase):
             output=root / "browser.json", baseline=None, expected_sha256=None, tier="full",
             case=[], failed_only=False, case_timeout=0.4, latexd=root, build=None, url=None,
             strict=True, require_automatic=False, corpus=root, expected_viewer_sha256=None,
-            verify_included_pdf=False, visible_edits=0,
+            verify_included_pdf=False, verify_page_geometry=False, visible_edits=0,
         )
         self.boot = {
             "sha": "a" * 64, "viewer_sha256": "c" * 64,
@@ -388,6 +389,9 @@ class WorkerDeadlineTests(unittest.TestCase):
 
     def launch(self, first, replacement=None):
         def start(config, expected_sha, expected_viewer_sha):
+            if "downloadsPath" in config:
+                self.downloads = Path(config["downloadsPath"])
+                (self.downloads / "staging").write_bytes(b"owned")
             if expected_sha is None:
                 boot, action = self.boot, first
             else:
@@ -432,6 +436,45 @@ class WorkerDeadlineTests(unittest.TestCase):
                 self.assertEqual(first["painted_pages"], 0)
                 self.assertEqual(report["summary"]["passed"], 1)
                 select_projects(self.manifest, "full", [], report, False)
+
+    def test_geometry_proof_is_strict_bounded_and_reports_only_numeric_evidence(self):
+        self.args.verify_page_geometry = True
+        self.args.strict = False
+        self.manifest["cases"] = self.manifest["cases"][:1]
+        self.assertTrue(self.launch("sys.exit(2)"))
+        self.assertFalse(self.downloads.exists())
+        evidence = {"pages": 2, "max_error_pt": 0.012, "name": "private"}
+        result = dict(success(), page_geometry=evidence)
+        self.assertFalse(self.launch(f"print({json.dumps(result)!r})"))
+        report = json.loads(self.args.output.read_bytes())
+        self.assertTrue(report["verify_page_geometry"])
+        self.assertNotIn("private", json.dumps(report))
+        self.assertEqual(report["summary"]["page_geometry"], {
+            "documents": 1, "pages": 2, "max_error_pt": 0.012,
+        })
+        select_projects(self.manifest, "full", [], report, False)
+        for invalid in (
+            None, {}, dict(evidence, pages=1), dict(evidence, pages=True),
+            dict(evidence, max_error_pt="private"), dict(evidence, max_error_pt=-1),
+            dict(evidence, max_error_pt=0.051), dict(evidence, max_error_pt=float("nan")),
+        ):
+            report["cases"][0]["page_geometry"] = invalid
+            with self.assertRaisesRegex(ValueError, "page geometry"):
+                select_projects(self.manifest, "full", [], report, False)
+        with self.assertRaisesRegex(ValueError, "page geometry"):
+            self.launch(f"print({json.dumps(success())!r})")
+        oversized = dict(success(), pages=1025, page_geometry=dict(evidence, pages=1025))
+        with self.assertRaisesRegex(ValueError, "page geometry"):
+            self.launch(f"print({json.dumps(oversized)!r})")
+
+        error = dict(success(), stage="page_geometry", category="dimensions")
+        self.assertTrue(self.launch(f"print({json.dumps(error)!r})"))
+        self.args.baseline = self.args.output
+        self.args.output = self.args.output.with_name("retry.json")
+        self.assertTrue(self.launch(f"print({json.dumps(error)!r})"))
+        summary = json.loads(self.args.output.read_bytes())["summary"]
+        self.assertEqual(summary["regressions"], [])
+        self.assertEqual(summary["page_geometry"], {"documents": 0, "pages": 0, "max_error_pt": None})
 
     def test_edit_mode_fails_even_on_unchanged_baseline_failure(self):
         self.args.visible_edits = 2

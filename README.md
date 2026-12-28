@@ -167,6 +167,29 @@ Set `LATEXD_BROWSER_VIEWER=../latexd/web/apps/viewer` when running
 `python3 -m unittest discover -s tests` to exercise the local build with
 the repository's own fixtures, including an intentional compile failure.
 
+### Compare every browser page size
+
+With Poppler's `pdfinfo` on the path, run the following after fetching
+the full source tier.
+
+```bash
+python3 scripts/run_browser_suite.py --tier full --verify-page-geometry \
+  --require-automatic --output artifacts/geometry.json
+```
+
+The runner downloads each new PDF and compares its page count and every
+sheet's dimensions with `data-page-sizes` and the corresponding SVG
+`viewBox`. All three measurements must agree within 0.05 PDF points on
+each axis. The check fails on missing data, more than 1,024 pages,
+downloads over 128 MiB or a `pdfinfo` failure. Any failure returns nonzero
+even with a baseline.
+
+`summary.page_geometry` counts successful imports and their pages and
+records the largest difference in points. The downloads are temporary.
+This check precedes timed edits. With the PDF wrapper check below, it
+also verifies the edited download and reports that revision separately
+in `edited_page_geometry`.
+
 ### Verify the PDF wrapper
 
 The default browser check for `1412.6980v9` requires all 15 sheets.

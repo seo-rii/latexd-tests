@@ -16,6 +16,7 @@ from threading import Thread
 from browser_pdf import verify_wrapper, wrapper_pages
 from fetch_corpus import DEFAULT_MANIFEST, DEFAULT_OUTPUT, ROOT, safe_extract, sha256
 from manifest import SHA256, read_manifest, select_cases
+from page_alignment import MAX_PAGES
 from run_suite import manifest_digest, stop_case
 
 
@@ -32,6 +33,8 @@ EDIT_FAILURES = {"no_target", "ambiguous", "excluded", "not_visible", "timeout",
 
 
 def known_failure(stage, category, edits):
+    if stage == "page_geometry":
+        return category in {"page_count", "dimensions", "metadata", "limit", "download", "pdfinfo", "timeout", "other"}
     if stage == "included_pdf":
         return category in {
             "page_count", "image", "raster", "preview", "export", "timeout", "other", "diagnostics",
@@ -40,6 +43,16 @@ def known_failure(stage, category, edits):
     if stage == "edit":
         return edits > 0 and category in EDIT_FAILURES
     return stage in STAGES and category in FAILURES
+
+
+def geometry_metrics(data, pages):
+    if not isinstance(data, dict):
+        raise ValueError("missing page geometry")
+    measured, error = data.get("pages"), data.get("max_error_pt")
+    if (type(pages) is not int or type(measured) is not int or not 1 <= measured <= MAX_PAGES or measured != pages
+            or type(error) not in (int, float) or not 0 <= error <= 0.05):
+        raise ValueError("invalid page geometry")
+    return {"pages": measured, "max_error_pt": error}
 
 
 def check_samples(samples, edits, stage):
@@ -96,6 +109,10 @@ def select_projects(manifest, tier, ids, baseline, failed_only, edits=0):
             row.get("pdf") is not True or type(row.get("pages")) is not int or row["pages"] <= 0
         ):
             raise ValueError(f"invalid baseline success for {key}")
+        if baseline.get("verify_page_geometry") and row["ok"]:
+            geometry_metrics(row.get("page_geometry"), row["pages"])
+            if "edited_pages" in row:
+                geometry_metrics(row.get("edited_page_geometry"), row["edited_pages"])
         category = row.get("reason", row.get("category"))
         if not row["ok"] and not known_failure(row.get("stage"), category, edits):
             raise ValueError(f"invalid baseline failure for {key}")
@@ -342,7 +359,8 @@ def inspect_project(worker, message, timeout):
         }
 
 
-def measure(worker, corpus, project, timeout=CASE_TIMEOUT, edits=0, verify_included_pdf=False):
+def measure(worker, corpus, project, timeout=CASE_TIMEOUT, edits=0,
+            verify_included_pdf=False, verify_page_geometry=False):
     key = project["arxiv_id"]
     archive = corpus / "raw" / f"{key}{project['version']}.src"
     if not archive.is_file():
@@ -358,6 +376,8 @@ def measure(worker, corpus, project, timeout=CASE_TIMEOUT, edits=0, verify_inclu
         message = {"folder": str(folder), "entry": project["toplevel"]}
         if edits:
             message["edits"] = edits
+        if verify_page_geometry:
+            message["verifyPageGeometry"] = True
         included = wrapper_pages(project)
         proof = included and (verify_included_pdf or edits == 1)
         if included:
@@ -382,6 +402,12 @@ def measure(worker, corpus, project, timeout=CASE_TIMEOUT, edits=0, verify_inclu
                 row["samples"] = []
             if not edits:
                 row["range_samples"] = row.pop("samples")
+        if verify_page_geometry and row["ok"]:
+            row["page_geometry"] = geometry_metrics(result.get("page_geometry"), row["pages"])
+            if proof:
+                row["edited_page_geometry"] = geometry_metrics(
+                    result.get("edited_page_geometry"), row["edited_pages"]
+                )
     return row
 
 
@@ -413,6 +439,15 @@ def check_wrapper(row, result, folder, directory, included):
 
 
 def run(args):
+    if args.verify_page_geometry:
+        # The parent also owns Chromium's staging directory. A forced worker
+        # exit can bypass both Download.delete() and context.close().
+        with tempfile.TemporaryDirectory() as downloads:
+            return run_projects(args, downloads)
+    return run_projects(args)
+
+
+def run_projects(args, downloads=None):
     manifest = read_manifest(DEFAULT_MANIFEST)
     baseline = None
     if args.baseline is not None:
@@ -432,6 +467,8 @@ def run(args):
         "url": args.url,
         "build": None if args.url else str(build.resolve()),
     }
+    if downloads:
+        config["downloadsPath"] = downloads
     args.output.parent.mkdir(parents=True, exist_ok=True)
     worker, boot = start_worker(config, args.expected_sha256, args.expected_viewer_sha256)
     try:
@@ -444,6 +481,8 @@ def run(args):
         }
         if args.verify_included_pdf:
             report["verify_included_pdf"] = True
+        if args.verify_page_geometry:
+            report["verify_page_geometry"] = True
         if edits:
             report["visible_edits"] = edits
         print(f"Chromium {boot['browser']}, WASI {boot['sha']}, viewer {boot['viewer_sha256']}", flush=True)
@@ -452,11 +491,21 @@ def run(args):
                 worker, replacement = start_worker(config, boot["sha"], boot["viewer_sha256"])
                 if replacement != boot:
                     raise ValueError("browser configuration changed after restart")
-            row = measure(worker, args.corpus, project, args.case_timeout, edits, args.verify_included_pdf)
+            row = measure(
+                worker, args.corpus, project, args.case_timeout, edits,
+                args.verify_included_pdf, args.verify_page_geometry,
+            )
             if row.get("stage") == "worker":
                 worker = None
             report["cases"].append(row)
             summary = compare(report["cases"], previous)
+            if args.verify_page_geometry:
+                checks = [row["page_geometry"] for row in report["cases"] if row["ok"]]
+                summary["page_geometry"] = {
+                    "documents": len(checks),
+                    "pages": sum(check["pages"] for check in checks),
+                    "max_error_pt": max((check["max_error_pt"] for check in checks), default=None),
+                }
             if edits:
                 summary["edit_to_visible"] = edit_summary(report["cases"], edits)
                 if any(row.get("edit_kind") == "pdf_range" for row in report["cases"]):
@@ -478,7 +527,7 @@ def run(args):
     if worker is not None:
         stop_worker(worker, force=False)
     print(json.dumps(summary))
-    strict = args.strict or baseline is None or edits > 0 or args.verify_included_pdf
+    strict = args.strict or baseline is None or edits > 0 or args.verify_included_pdf or args.verify_page_geometry
     return failed(summary, strict, args.require_automatic)
 
 
@@ -499,6 +548,10 @@ def main():
     parser.add_argument(
         "--verify-included-pdf", action="store_true",
         help="Check wrapper preview and PDF against source with Poppler before and after a range edit",
+    )
+    parser.add_argument(
+        "--verify-page-geometry", action="store_true",
+        help="Check every imported SVG and declared page size against the downloaded PDF using pdfinfo",
     )
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--url", help="Published viewer base URL")

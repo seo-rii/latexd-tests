@@ -7,6 +7,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { gunzipSync } from "node:zlib";
 
+import { checkPageGeometry } from "./browser_geometry.mjs";
 import { measureEdits } from "./browser_edits.mjs";
 import { checkIncludedPdf, editIncludedPdf, warmIncludedPdf } from "./browser_pdf.mjs";
 
@@ -173,7 +174,7 @@ function classify(status) {
     .find(reason => message.includes(reason)) ?? "other";
 }
 
-async function inspect(browser, base, { folder, entry, edits = 0, includedPages, proof }) {
+async function inspect(browser, base, { folder, entry, edits = 0, includedPages, proof, verifyPageGeometry }) {
   const context = await browser.newContext({ viewport, serviceWorkers: "block", offline: true });
   const result = {
     automatic: false, manual: false, pages: 0, painted_pages: 0, pdf: false, pdf_bytes: 0,
@@ -230,7 +231,14 @@ async function inspect(browser, base, { folder, entry, edits = 0, includedPages,
       );
       if (category) return Object.assign(result, { stage, category });
     }
+    if (verifyPageGeometry) {
+      stage = "page_geometry";
+      const sizes = await checkPageGeometry(page, preview, link, result.pages, result.pdf_bytes, proof);
+      if (typeof sizes === "string") return Object.assign(result, { stage, category: sizes });
+      result.page_geometry = sizes;
+    }
     if (proof && !result.page_errors) {
+      stage = "included_pdf";
       const original = await link.getAttribute("href");
       const sample = await editIncludedPdf(page, preview);
       if (typeof sample === "string") return Object.assign(result, { stage, category: sample });
@@ -242,6 +250,14 @@ async function inspect(browser, base, { folder, entry, edits = 0, includedPages,
         page, preview, link, includedPages - 1, path.join(proof, "edited"), result, "edited_images"
       );
       if (category) return Object.assign(result, { stage, category });
+      if (verifyPageGeometry) {
+        stage = "page_geometry";
+        const sizes = await checkPageGeometry(
+          page, preview, link, result.edited_pages, result.edited_pdf_bytes, path.join(proof, "edited")
+        );
+        if (typeof sizes === "string") return Object.assign(result, { stage, category: sizes });
+        result.edited_page_geometry = sizes;
+      }
       result.samples = [sample];
     } else if (edits && !result.page_errors) {
       stage = "edit";
@@ -268,7 +284,7 @@ async function main() {
   const local = path.resolve(config.viewer, "../../node_modules/.playwright");
   if (existsSync(local)) process.env.PLAYWRIGHT_BROWSERS_PATH ??= local;
   const { chromium } = createRequire(path.join(config.viewer, "package.json"))("@playwright/test");
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ downloadsPath: config.downloadsPath });
   browser.once("disconnected", disconnected);
   try {
     console.log(JSON.stringify(await boot(browser, base, config.build)));
