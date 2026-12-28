@@ -93,7 +93,10 @@ diagnostic fingerprint. This is a regression baseline rather than a claim that
 the paper renders successfully: any new or changed finding still fails CI, and
 an improvement that removes a finding passes.
 The fidelity pass rasterizes every common page at 36 DPI by default; use
-`--raster-dpi` to change that local/CI tradeoff. Reports distinguish semantic
+`--raster-dpi` to change that local/CI tradeoff. It also fails a paper that has
+blank, sparse or cut-off pages beyond the reference, a sparse first page or lost
+text, each with its own finding and with a budget for the paper's
+[content class](./docs/licensed-corpus-fidelity.md#content-class-budgets). Reports distinguish semantic
 layout, included-PDF passthrough, and mixed render paths by inspecting the
 generated Document IR. See
 [`docs/licensed-corpus-fidelity.md`](./docs/licensed-corpus-fidelity.md) for the
