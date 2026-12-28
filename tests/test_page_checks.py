@@ -1,19 +1,25 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "tests"))
 
+from aggregate_corpus import aggregate  # noqa: E402
+from manifest import read_manifest  # noqa: E402
 from page_checks import page_check_metrics, page_checks, text_overflow_by_page  # noqa: E402
 from pdf_diff import compare_pdfs  # noqa: E402
-from run_suite import evaluate_case_fidelity  # noqa: E402
+from run_suite import DEFAULT_MANIFEST, evaluate_case_fidelity, main as run_suite  # noqa: E402
+from test_suite_tools import raw_raster, raw_regions  # noqa: E402
 
 
 def text(x: int, y: int, words: str) -> str:
@@ -185,6 +191,70 @@ class PageCheckTests(unittest.TestCase):
                     self.assertEqual(
                         evaluate_case_fidelity({}, report, raster_dpi=36)["metric_findings"], []
                     )
+
+    @unittest.skipUnless(
+        os.name == "posix" and all(map(shutil.which, ("pdfinfo", "pdftotext", "pdftoppm", "pdftohtml"))),
+        "needs Poppler and a POSIX shell",
+    )
+    def test_a_run_applies_the_class_budget_and_the_aggregator_accepts_its_summary(self) -> None:
+        payload = read_manifest(DEFAULT_MANIFEST)
+        case = next(case for case in payload["cases"] if case["fidelity_profile"] == "discovery")
+        case.pop("allowed_findings", None)
+        case["ci_tier"] = "smoke"
+        payload["cases"] = [case]
+        payload["coverage_contract"] = {"exact_case_count": 1, "field_counts": {case["field"]: 1}}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "Cargo.toml").touch()
+            manifest = root / "manifest.json"
+            manifest.write_text(json.dumps(payload), encoding="utf-8")
+            document_ir = root / "document-ir.json"
+            document_ir.write_text(json.dumps({"blocks": [{"kind": "paragraph"}]}), encoding="utf-8")
+            raw = root / "oracle.json"
+            raw.write_text(json.dumps({"cases": [{
+                **raw_raster(), **raw_regions(), "arxiv_id": case["arxiv_id"], "version": case["version"],
+                "metric_findings": [], "internal_document_ir": str(document_ir),
+                "internal_page_count": 3, "oracle_page_count": 2,
+                "internal_pdf": str(write_pdf(root / "latexd.pdf", [FULL_PAGE, "", FULL_PAGE])),
+                "oracle_pdf": str(write_pdf(root / "pdflatex.pdf", [FULL_PAGE] * 2)),
+            }]}), encoding="utf-8")
+            # Stands in for the build and for the Rust oracle.
+            cargo = root / "bin" / "cargo"
+            cargo.parent.mkdir()
+            cargo.write_text(
+                '#!/bin/sh\ncase "$*" in *--no-run*) exit 0;; esac\n'
+                f'cp "{raw}" "$LATEXD_ARXIV_ORACLE_REPORT_DIR/$LATEXD_ARXIV_ORACLE_REPORT_FILE"\n',
+                encoding="utf-8",
+            )
+            cargo.chmod(0o755)
+            command = [
+                "run_suite.py", "--latexd", str(root), "--manifest", str(manifest), "--no-fetch",
+                "--report-dir", str(root / "reports"),
+            ]
+            with (
+                patch.object(sys, "argv", command), patch("builtins.print"),
+                patch.dict(os.environ, PATH=f"{cargo.parent}{os.pathsep}{os.environ['PATH']}"),
+                patch("run_suite.checkout_revision", return_value="a" * 40),
+            ):
+                with self.assertRaisesRegex(SystemExit, f"{case['arxiv_id']}: blank_page$"):
+                    run_suite()
+                find = shutil.which
+                with (
+                    patch("run_suite.shutil.which", lambda name: None if name == "pdftohtml" else find(name)),
+                    self.assertRaisesRegex(SystemExit, "missing: pdftohtml"),
+                ):
+                    run_suite()
+            summary = json.loads((root / "reports" / "summary.json").read_text(encoding="utf-8"))
+        result = aggregate(payload, "smoke", [summary], [])
+        self.assertEqual(result["summary"]["unexpected"], 1)
+        row = result["cases"][0]
+        self.assertEqual(row["content_class"], case["content_class"])
+        self.assertEqual(summary["cases"][0]["content_class"], case["content_class"])
+        self.assertEqual(row["unexpected_findings"], ["blank_page"])
+        self.assertEqual(row["page_checks"]["extra_blank_pages"], 1)
+        self.assertEqual(row["first_page_raster"]["ink_pixel_ratio"], 0.5)
+        self.assertEqual(row["text_regions"]["regions"]["caption"]["token_count"], 7)
+        self.assertEqual(row["without_citation_numbers"]["latexd_citations"], 0)
 
 
 if __name__ == "__main__":
