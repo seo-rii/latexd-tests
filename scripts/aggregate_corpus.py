@@ -198,10 +198,11 @@ def totals(rows: list[dict]) -> dict:
 
 def without_papers(result: dict) -> dict:
     """Publish a holdout as totals. Even a small group could point to one paper."""
+    groups = [key for key in result if key.startswith("by_")]
     findings = Counter(name for row in result["cases"] for name in row["metric_findings"])
     return {
         **result, "purpose": "holdout", "findings": dict(sorted(findings.items())),
-        "by_render_mode": {}, "cases": [],
+        **dict.fromkeys(groups, {}), "cases": [],
     }
 
 
@@ -295,7 +296,9 @@ def markdown(result: dict) -> str:
             f"| {entry['known_only']} | {entry['unexpected']} | {entry['matching_page_counts']} "
             f"| {entry['common_pages']} | {entry['unmatched_pages']} |"
         )
-    lines.extend(["", "Mode rows cover compared PDFs only and include any rechecks.", ""])
+    if result["by_render_mode"]:
+        lines.extend(["", "Mode rows cover compared PDFs only and include any rechecks."])
+    lines.append("")
     if result["page_alignment"]:
         lines.extend([
             "### Page correspondence diagnostics",

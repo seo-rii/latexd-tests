@@ -174,7 +174,7 @@ def validate_manifest(payload: object) -> None:
                 )
 
         if purpose == "holdout":
-            _validate_holdout_case(case, label)
+            _validate_holdout_case(case, cases[0], label)
 
         pinned = f"{arxiv_id}{version}"
         _validate_arxiv_url(case.get("source_url"), pinned, "e-print", label)
@@ -297,7 +297,7 @@ def select_shard(
     return selected
 
 
-def _validate_holdout_case(case: dict[str, object], label: str) -> None:
+def _validate_holdout_case(case: dict[str, object], first: dict[str, object], label: str) -> None:
     """A floor or a reviewed finding for one paper means that somebody looked at it."""
     if case.get("fidelity_profile") != "discovery":
         raise ManifestError(f"{label}: a holdout paper must stay a discovery case")
@@ -307,7 +307,11 @@ def _validate_holdout_case(case: dict[str, object], label: str) -> None:
         "allowed_findings",
         "allowed_build_failure_diagnostics",
     }
-    if tuned & set(case):
+    shared = (
+        "min_oracle_tokens", "min_internal_tokens", "max_page_count_delta",
+        "min_common_token_ratio", "min_first_page_ink_ratio",
+    )
+    if tuned & set(case) or any(case.get(field) != first.get(field) for field in shared):
         raise ManifestError(f"{label}: a holdout paper cannot have its own gates")
 
 

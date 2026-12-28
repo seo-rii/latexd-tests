@@ -16,7 +16,7 @@ sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "tests")]
 
 import draw_holdout  # noqa: E402
 import run_holdout  # noqa: E402
-from aggregate_corpus import aggregate, markdown  # noqa: E402
+from aggregate_corpus import aggregate, markdown, without_papers  # noqa: E402
 from draw_holdout import (  # noqa: E402
     BENCHMARK_MANIFEST, DEFAULT_SEED, MAX_ATTEMPTS, STRATA, Arxiv, belongs, draw, draw_place, months, places,
     query_url, read_feed,
@@ -60,6 +60,8 @@ class HoldoutManifestTests(unittest.TestCase):
             {"fidelity_profile": "calibrated"}, {"min_unique_token_jaccard": 0.5},
             {"expected_render_mode": "semantic_layout"}, {"allowed_findings": []},
             {"allowed_build_failure_diagnostics": ["error"]},
+            {"max_page_count_delta": 2}, {"min_common_token_ratio": 0.5}, {"min_first_page_ink_ratio": 0.5},
+            {"min_oracle_tokens": 51}, {"min_internal_tokens": 21},
         ):
             payload = as_holdout()
             payload["cases"][3].update(change)
@@ -255,6 +257,11 @@ class HoldoutReportTests(unittest.TestCase):
             for key in ("arxiv_id", "title", "source_sha256", "pdf_sha256"):
                 self.assertNotIn(case[key], text)
 
+    def test_a_new_group_of_the_aggregate_is_not_published(self):
+        groups = {"by_field": {case["field"]: {"checked": 1} for case in self.manifest["cases"]}}
+        result = without_papers({"cases": [], "by_render_mode": {"mixed": {}}, **groups})
+        self.assertEqual((result["by_field"], result["by_render_mode"]), ({}, {}))
+
     def test_aggregate_has_totals_and_findings_but_no_papers(self):
         result = aggregate(self.manifest, "full", [self.shard], [])
         self.assertEqual(result["cases"], [])
@@ -264,18 +271,20 @@ class HoldoutReportTests(unittest.TestCase):
         report = markdown(result)
         self.assertIn("## Holdout corpus", report)
         self.assertIn("1 with build_failed", report)
+        self.assertNotIn("Mode rows", report)
         self.assert_anonymous(json.dumps(result) + report)
         with self.assertRaisesRegex(ValueError, "one by one"):
             aggregate(self.manifest, "full", [self.shard], [self.shard])
 
-    def run_command(self, suite, render):
+    def run_command(self, suite, render, revisions=("a" * 40, "b" * 40)):
         def execute(command, **options):
             self.assertIn("run_suite.py", command[1])
             self.assertIn("--report-only", command)
             reports = Path(command[command.index("--report-dir") + 1])
-            self.reports = reports
+            self.reports.append(reports)
             return suite(reports, options["stdout"])
 
+        self.reports = []
         output, errors = io.StringIO(), io.StringIO()
         with tempfile.TemporaryDirectory() as directory:
             manifest = Path(directory) / "holdout.json"
@@ -288,6 +297,7 @@ class HoldoutReportTests(unittest.TestCase):
             with (
                 patch.object(sys, "argv", argv), patch("run_holdout.subprocess.run", side_effect=execute),
                 patch("run_holdout.run_cold_renderer", side_effect=render),
+                patch("run_holdout.checkout_revision", side_effect=revisions),
                 redirect_stdout(output), redirect_stderr(errors),
             ):
                 try:
@@ -295,7 +305,7 @@ class HoldoutReportTests(unittest.TestCase):
                 except SystemExit as error:
                     self.assertTrue(error.code)
             result = json.loads(target.read_text(encoding="utf-8")) if target.exists() else None
-        self.assertFalse(self.reports.exists())
+        self.assertFalse(any(path.exists() for path in self.reports))
         return result, output.getvalue(), errors.getvalue()
 
     def test_command_publishes_totals_and_removes_everything_else(self):
@@ -333,6 +343,14 @@ class HoldoutReportTests(unittest.TestCase):
         self.assertIsNone(result)
         self.assertIn("oracle is missing", errors)
         self.assertNotIn("jaccard", output + errors)
+
+    def test_unidentified_commits_stop_the_command_before_the_run(self):
+        for revisions, message in ((("a" * 40, None), "suite checkout"), ((None,), "latexd checkout")):
+            with self.subTest(message=message):
+                result, _, errors = self.run_command(None, None, revisions)
+                self.assertIsNone(result)
+                self.assertEqual(self.reports, [])
+                self.assertIn(message, errors)
 
     def test_development_corpus_cannot_use_the_holdout_command(self):
         errors = io.StringIO()

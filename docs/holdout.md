@@ -60,7 +60,8 @@ had no usable main file and three months were empty.
 - Nobody opens the source, log or output of a holdout paper to find a defect.
   Find the defect in a development paper or a small fixture.
 - A holdout paper has no floor, no expected render mode and no reviewed
-  finding of its own. The manifest check rejects them.
+  finding of its own. The basic limits are equal for all papers. The manifest
+  check rejects anything else.
 - Run the set for a release or a milestone. Do not run it after each change to
   pick the variant with the better number.
 - A paper that has been used for debugging anyway leaves the holdout. Move it
@@ -87,7 +88,8 @@ then deletes the logs and the per-paper reports. The result has the same totals
 and medians as the full development run, so the two can be compared. It adds the
 number of papers per finding and the p50 and p95 of the per-paper median time.
 Findings do not make the command fail, because the holdout is a measurement and
-not a gate.
+not a gate. The result names both commits, so the command refuses a checkout
+with changes before it starts.
 
 The pins were made with
 

@@ -15,7 +15,7 @@ from pathlib import Path
 from aggregate_corpus import aggregate, markdown
 from manifest import read_manifest, select_cases
 from run_renderer_benchmark import run_cold_renderer
-from run_suite import ROOT
+from run_suite import ROOT, checkout_revision
 
 
 DEFAULT_MANIFEST = ROOT / "corpus" / "holdout.json"
@@ -106,6 +106,10 @@ def main() -> None:
         manifest = read_manifest(args.manifest)
         if manifest.get("purpose") != "holdout":
             raise ValueError("this command only runs a holdout manifest")
+        # The totals need both commits. Find that out before a run of hours.
+        for name, root in (("latexd", args.latexd), ("suite", ROOT)):
+            if checkout_revision(root, getattr(args, f"{name}_revision")) is None:
+                raise ValueError(f"the {name} checkout has changes or no commit, see --{name}-revision for archives")
         if not args.no_fetch:
             subprocess.run(
                 [sys.executable, str(SCRIPTS / "fetch_corpus.py"), "--manifest", str(args.manifest),
