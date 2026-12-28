@@ -157,7 +157,7 @@ def checked_case(case: dict, report: dict, run: dict) -> dict:
     row.update(
         render_mode=mode, internal_page_count=actual, oracle_page_count=reference,
         common_pages=common, unmatched_pages=abs(actual - reference),
-        mean_ink_iou=mean, mean_ink_iou_including_unmatched=penalized,
+        min_ink_iou=min(ious), mean_ink_iou=mean, mean_ink_iou_including_unmatched=penalized,
         text_recall=ratio(text["pdflatex_unique_token_coverage"]),
         text_precision=ratio(text["latexd_unique_token_coverage"]),
         text_jaccard=ratio(text["unique_token_jaccard"]),

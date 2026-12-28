@@ -110,9 +110,10 @@ class ManifestTests(unittest.TestCase):
                 for case in calibrated
             )
         )
+        # The single-page floor exists only where a reviewer set it by hand.
         self.assertEqual(
-            [case["arxiv_id"] for case in calibrated if "min_page_ink_iou" not in case],
-            ["2103.00020", "2005.14165"],
+            [case["arxiv_id"] for case in cases if "min_page_ink_iou" in case],
+            ["1406.2661", "1412.6980", "1512.03385", "1706.03762", "1810.04805"],
         )
 
     def test_full_corpus_partitions_into_ten_stable_equal_shards(self) -> None:

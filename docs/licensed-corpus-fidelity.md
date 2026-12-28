@@ -208,9 +208,45 @@ values remain in the artifact, while mean IoU and page-count limits still fail
 gross visual or pagination regressions. Adam's high passthrough scores are kept
 separate from semantic-layout evidence by its required render mode.
 
-Thresholds include headroom below these observations for toolchain and raster
-variation. Raising them requires a fresh full-suite calibration; lowering or
-removing them should be treated as a reviewed contract change.
+The table was recorded on 2026-07-17 in latexd-tests commit `3cedd6f`. The
+latexd commit was not written down, and the layout code has changed since, so
+do not compare new runs with it. The next calibration replaces the table and
+names its latexd commit.
+
+### Calibration from recorded runs
+
+`scripts/calibrate_fidelity.py` derives the floors of every paper from two or
+more aggregates. Run the full tier at least twice on one latexd commit, write
+each run's `aggregate_corpus.py` output to its own file and pass them all.
+
+```bash
+python3 scripts/calibrate_fidelity.py artifacts/run-1.json artifacts/run-2.json
+python3 scripts/calibrate_fidelity.py artifacts/run-1.json artifacts/run-2.json --write
+```
+
+The first command only prints the changes. For each paper the script takes the
+worst value of all runs and leaves a fixed headroom of 0.02 for the ratios and
+one page for the page-count difference. Ratios are rounded down to three
+decimals. It writes the page limit, both text coverages, Jaccard, mean IoU and
+the measured render mode, and moves the paper to `calibrated`. It adjusts
+`min_page_ink_iou` where a reviewer has set it and never adds it. Papers with
+an `allowed_findings` entry also get floors but stay `discovery`. Refresh the
+known findings first, so that a fixed limitation does not keep a paper there.
+
+The script changes nothing in these cases:
+
+- The aggregates differ in latexd commit, suite commit, manifest, tier or DPI,
+  or one of them contains rechecks.
+- A run has a finding that no one has reviewed, apart from a missed floor.
+- The render mode of a paper changed.
+- A run misses an existing floor. After a review, name the paper with
+  `--loosen ARXIV_ID` to lower only the floors that it misses.
+
+A floor that still holds is kept even if the measured value with headroom would
+allow a lower one, so repeated calibration only tightens. Fix known defects
+first. A floor measured on wrong output protects that output. State the latexd
+commit printed by the script in the commit message. The script warns when two
+files are identical, because it cannot tell a second run from a copy.
 
 The other 93 papers have `fidelity_profile: discovery`. A case without a known
 finding requires a successful isolated process, a nontrivial internal text
@@ -219,9 +255,9 @@ first-page raster. A case beyond current compatibility instead records the
 exact allowed finding and a stable build-diagnostic fingerprint where
 applicable. These entries make the limitation visible while rejecting new or
 changed failures; they are not successful-render claims. Full text and
-all-page raster metrics are recorded whenever a build reaches comparison, but
-per-paper Jaccard and IoU floors are added only after repeatable local and CI
-observations.
+all-page raster metrics are recorded whenever a build reaches comparison. The
+script above adds per-paper Jaccard and IoU floors once two full runs of the
+harness on the same commit exist.
 
 Example optional contract:
 
