@@ -243,7 +243,7 @@ async function inspect(browser, base, { folder, entry, edits = 0, includedPages,
       for (let i = 0; i < (edits || 1); i++) {
         stage = "included_pdf";
         const original = await link.getAttribute("href");
-        const sample = await editIncludedPdf(page, preview, i);
+        const sample = await editIncludedPdf(page, preview, i, result);
         if (typeof sample === "string") return Object.assign(result, { stage, category: sample });
         const edit = {
           pages: await preview.evaluate(countPages),
@@ -273,7 +273,7 @@ async function inspect(browser, base, { folder, entry, edits = 0, includedPages,
     } else if (edits && !result.page_errors) {
       stage = "edit";
       result.samples = [];
-      const category = await measureEdits(page, preview, entry, edits, result.samples);
+      const category = await measureEdits(page, preview, entry, edits, result);
       if (category) return Object.assign(result, { stage, category });
     }
     stage = "page_error";

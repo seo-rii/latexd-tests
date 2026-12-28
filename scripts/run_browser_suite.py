@@ -30,6 +30,17 @@ FAILURES = {
     "timeout", "worker_exit", "renderer_crash", "memory", "stack", "other",
 }
 EDIT_FAILURES = {"no_target", "ambiguous", "excluded", "not_visible", "timeout", "other"}
+EDIT_EXCLUSIONS = {"failed", "superseded", "unchanged", "notVisible", "timedOut"}
+
+
+def check_exclusion(data):
+    if "edit_exclusion" not in data:
+        return
+    reason = data["edit_exclusion"]
+    kind = (data.get("stage"), data.get("category"))
+    if (data.get("ok") or kind not in (("edit", "excluded"), ("included_pdf", "range_excluded"))
+            or not isinstance(reason, str) or reason not in EDIT_EXCLUSIONS):
+        raise ValueError("invalid edit exclusion")
 
 
 def known_failure(stage, category, edits):
@@ -117,6 +128,7 @@ def select_projects(manifest, tier, ids, baseline, failed_only, edits=0):
         category = row.get("reason", row.get("category"))
         if not row["ok"] and not known_failure(row.get("stage"), category, edits):
             raise ValueError(f"invalid baseline failure for {key}")
+        check_exclusion(row)
         if "range_samples" in row:
             if edits or row.get("edit_kind") != "pdf_range":
                 raise ValueError("invalid standalone range edit")
@@ -165,6 +177,9 @@ def case_metrics(project, result, edits=0):
         row[field] = result[field]
     if row["painted_pages"] > min(3, row["pages"]):
         raise ValueError("invalid painted_pages count")
+    check_exclusion(result)
+    if "edit_exclusion" in result:
+        row["edit_exclusion"] = result["edit_exclusion"]
     samples = result.get("samples", [])
     check_samples(samples, edits, result.get("stage"), bool(wrapper_pages(project)))
     if edits:
@@ -413,6 +428,10 @@ def measure(worker, corpus, project, timeout=CASE_TIMEOUT, edits=0,
                 check_wrapper(row, result, folder, Path(directory), included, attempts, verify_page_geometry)
             else:
                 row["samples"] = []
+            # Verifying an earlier range can reveal a failure before the
+            # browser's exclusion. Keep the reason only with its own verdict.
+            if row.get("category") != "range_excluded":
+                row.pop("edit_exclusion", None)
             if not edits:
                 row["range_samples"] = row.pop("samples")
         if verify_page_geometry and row["ok"]:

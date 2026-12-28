@@ -150,7 +150,7 @@ function selection(index) {
   return index % 2 ? "{2,2-last}" : "{3,3-last}";
 }
 
-export async function editIncludedPdf(page, preview, index) {
+export async function editIncludedPdf(page, preview, index, result) {
   const editor = page.locator("textarea");
   const second = preview.locator(".display-list-page").nth(1).locator(":scope > svg");
   await second.evaluate(svg => svg.scrollIntoView({ block: "center", behavior: "instant" }));
@@ -167,7 +167,7 @@ export async function editIncludedPdf(page, preview, index) {
   const previous = (await preview.getAttribute("data-page-ids")).split(",");
   const revision = Number(await preview.getAttribute("data-build-revision"));
   await page.keyboard.insertText(selection(index));
-  const sample = await editSample(page, preview, revision, index);
+  const sample = await editSample(page, preview, revision, index, result);
   if (!sample) return "range_excluded";
   const current = (await preview.getAttribute("data-page-ids")).split(",");
   if (current.length !== previous.length + (index % 2 ? 1 : -1) || previous.includes(current[1]) ||

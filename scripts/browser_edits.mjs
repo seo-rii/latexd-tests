@@ -33,20 +33,31 @@ function markerVisible(preview, marker) {
   return false;
 }
 
-// Both edit workloads require the same fresh, visible WASI revision.
-export async function editSample(page, preview, revision, i) {
-  await page.waitForFunction(() => !window.latexdPreviewLatency().pending, null, { timeout: 32000 });
+const exclusions = new Set(["failed", "superseded", "unchanged", "notVisible", "timedOut"]);
+
+// Allow the viewer's 120 s WASI compile and 30 s commit/paint deadlines
+// plus two seconds for polling. Python still bounds the whole attempt.
+export async function editSample(page, preview, revision, i, result) {
+  await page.waitForFunction(() => !window.latexdPreviewLatency().pending, null, { timeout: 152_000 });
   const trace = await page.evaluate(() => window.latexdPreviewLatency());
+  const rejected = Object.entries(trace.excluded).filter(([, count]) => count);
+  if (rejected.length) {
+    const [[reason, count]] = rejected;
+    if (rejected.length === 1 && exclusions.has(reason) && Number.isSafeInteger(count) && count > 0) {
+      result.edit_exclusion = reason;
+    }
+    return null;
+  }
   const sample = trace.samples[i];
-  if (trace.samples.length !== i + 1 || Object.values(trace.excluded).some(Boolean)
-      || sample.mode !== "wasi" || sample.inputs !== 1 || sample.revision <= revision
+  if (trace.pending || trace.samples.length !== i + 1 || sample?.mode !== "wasi" || sample.inputs !== 1
+      || !Number.isSafeInteger(sample.revision) || sample.revision <= revision
       || sample.revision !== Number(await preview.getAttribute("data-build-revision"))) return null;
   const times = [sample.editToSubmitMs, sample.submitToCommitMs,
     sample.commitToVisibleMs, sample.editToVisibleMs];
   return [sample.revision, ...times.map(value => Math.round(value * 1000))];
 }
 
-export async function measureEdits(page, preview, entry, count, samples) {
+export async function measureEdits(page, preview, entry, count, result) {
   const editor = page.locator("textarea");
   const pages = preview.locator(".display-list-page");
   const size = await pages.count();
@@ -80,10 +91,10 @@ export async function measureEdits(page, preview, entry, count, samples) {
     }, target);
     await page.keyboard.insertText(marker);
     target.length = marker.length;
-    const sample = await editSample(page, preview, revision, i);
+    const sample = await editSample(page, preview, revision, i, result);
     if (!sample) return "excluded";
     if (!await preview.evaluate(markerVisible, marker)) return "not_visible";
-    samples.push(sample);
+    result.samples.push(sample);
     revision = sample[0];
   }
 }

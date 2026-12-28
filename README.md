@@ -271,6 +271,18 @@ An edit run returns a nonzero status on any failure, even with a baseline.
 Use the same edit count for both runs when comparing reports.
 `--case-timeout` includes all edits in the attempt.
 
+Long documents can still be compiling when the previous 32-second wait
+expires. The harness now waits up to 152 seconds for a pending measurement,
+covering the viewer's 120-second WASI compile limit, 30 seconds for commit
+and paint, and two seconds for polling. The outer attempt deadline still
+applies. This wait does not change measured durations or performance limits.
+
+For `edit/excluded` and `included_pdf/range_excluded`, the optional
+`edit_exclusion` field identifies a single viewer reason (`timedOut`,
+`failed`, `superseded`, `unchanged` or `notVisible`). These failures retain
+their original categories for baseline comparison. A polling timeout and
+a whole-attempt `worker/timeout` remain distinct from a viewer exclusion.
+
 Each `samples` row holds the revision followed by four integer durations in
 microseconds, in order from edit to submit, submit to commit, commit to visible
 and edit to visible. The runner checks revision order and allows two

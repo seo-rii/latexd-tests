@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -161,6 +163,31 @@ class BrowserSuiteTests(unittest.TestCase):
             case_metrics(self.first, dict(result, stage="compile", category="other"), edits=2)
         with self.assertRaises(ValueError):
             case_metrics(self.first, dict(result, stage="edit", category="private"), edits=2)
+
+    @unittest.skipUnless(shutil.which("node"), "requires Node")
+    def test_pending_edit_wait_rejects_timeouts_and_stale_samples(self):
+        subprocess.run(["node", str(ROOT / "tests/browser_edits.mjs")], timeout=10, check=True)
+
+    def test_edit_exclusion_is_allowlisted_and_preserves_previous_baseline_categories(self):
+        for stage, category in (("edit", "excluded"), ("included_pdf", "range_excluded")):
+            failure = dict(success(), stage=stage, category=category)
+            old = case_metrics(self.first, failure, edits=1)
+            baseline = {"cases": [old], "visible_edits": 1}
+            _, previous = select_projects(self.manifest, "full", [], baseline, True, edits=1)
+            for reason in ("failed", "superseded", "unchanged", "notVisible", "timedOut"):
+                row = case_metrics(self.first, dict(failure, edit_exclusion=reason), edits=1)
+                self.assertEqual(row["edit_exclusion"], reason)
+                self.assertEqual(compare([row], previous)["regressions"], [])
+                self.assertFalse(row["ok"])
+            for invalid in ("private text", True, [], None):
+                with self.assertRaisesRegex(ValueError, "invalid edit exclusion"):
+                    case_metrics(self.first, dict(failure, edit_exclusion=invalid), edits=1)
+                baseline["cases"] = [dict(old, edit_exclusion=invalid)]
+                with self.assertRaisesRegex(ValueError, "invalid edit exclusion"):
+                    select_projects(self.manifest, "full", [], baseline, True, edits=1)
+        for invalid in (success(), dict(success(), stage="edit", category="timeout")):
+            with self.assertRaisesRegex(ValueError, "invalid edit exclusion"):
+                case_metrics(self.first, dict(invalid, edit_exclusion="timedOut"), edits=1)
 
     def test_edit_failure_preserves_completed_prefix_and_requires_same_workload(self):
         single = [3, 7, 8, 5, 20]
@@ -436,6 +463,14 @@ class WorkerDeadlineTests(unittest.TestCase):
                 self.assertEqual(first["painted_pages"], 0)
                 self.assertEqual(report["summary"]["passed"], 1)
                 select_projects(self.manifest, "full", [], report, False)
+
+    def test_case_deadline_still_bounds_the_entire_visible_edit_attempt(self):
+        self.args.visible_edits = 1
+        self.manifest["cases"] = self.manifest["cases"][:1]
+        self.assertTrue(self.launch("time.sleep(30)"))
+        row = json.loads(self.args.output.read_bytes())["cases"][0]
+        self.assertEqual((row["stage"], row["category"], row["samples"]), ("worker", "timeout", []))
+        self.assertNotIn("edit_exclusion", row)
 
     def test_geometry_proof_is_strict_bounded_and_reports_only_numeric_evidence(self):
         self.args.verify_page_geometry = True
