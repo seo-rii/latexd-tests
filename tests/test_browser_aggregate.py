@@ -62,6 +62,7 @@ class BrowserAggregateTests(unittest.TestCase):
         complete = self.shards
         for shards, message in (
             ([], "no shards"),
+            ([*complete[:-1], []], "must be an object"),
             (complete[:-1], "expected 10 shards, got 9"),
             ([*complete[:-1], complete[0]], "duplicate shard 0"),
             ([dict(complete[0], cases=self.rows[:90:10]), *complete[1:]], "did not finish"),
@@ -116,6 +117,9 @@ class BrowserAggregateTests(unittest.TestCase):
         self.assertEqual((code, report["summary"]["passed"]), (1, 99))
         self.assertIn(f"{self.rows[17]['id']}{self.rows[17]['version']} failed with edit/not_visible", output)
         self.assertIn("199 of 200 edits", markdown(report))
+        self.rows[18].update(automatic=False, manual=True)
+        _, _, output, _ = self.run_command(self.shards)
+        self.assertIn(f"{self.rows[18]['id']}{self.rows[18]['version']} needed a manual entry", output)
         code, report, _, errors = self.run_command(self.shards[1:])
         self.assertEqual((code, report), (2, None))
         self.assertIn("expected 10 shards, got 9", errors)

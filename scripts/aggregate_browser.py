@@ -20,6 +20,8 @@ def merge(manifest: dict, tier: str, shards: list[dict]) -> dict:
     projects = select_cases(manifest, tier, set())
     if not shards:
         raise ValueError("no shards supplied")
+    if not all(isinstance(shard, dict) for shard in shards):
+        raise ValueError("a browser report must be an object")
     common = {key: value for key, value in shards[0].items() if key not in OWN_FIELDS}
     if common.get("schema_version") != 1:
         raise ValueError("unsupported browser report")
@@ -69,6 +71,10 @@ def markdown(report: dict) -> str:
     lines += [
         f"- {row['id']}{row['version']} failed with {row['stage']}/{row['category']}"
         for row in report["cases"] if not row["ok"]
+    ]
+    lines += [
+        f"- {row['id']}{row['version']} needed a manual entry selection"
+        for row in report["cases"] if row["ok"] and not row["automatic"]
     ]
     return "\n".join(lines) + "\n"
 
