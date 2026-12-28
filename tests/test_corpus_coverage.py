@@ -17,6 +17,7 @@ from manifest import read_manifest, select_cases  # noqa: E402
 from oracle_details import METHOD as ORACLE_DETAILS  # noqa: E402
 from page_alignment import METHOD, alignment_metrics  # noqa: E402
 from page_checks import METHOD as PAGE_CHECKS, page_checks  # noqa: E402
+from pdf_diff import CITATION_METHOD  # noqa: E402
 from run_suite import DEFAULT_MANIFEST, checkout_revision, manifest_digest, write_summary  # noqa: E402
 
 
@@ -59,6 +60,17 @@ def measured(case: dict) -> dict:
                 "latexd_unique_token_coverage": 1.0,
                 "unique_token_jaccard": 1.0,
                 "latexd_token_count": 18, "pdflatex_token_count": 18,
+                "latexd_unique_token_count": 9, "pdflatex_unique_token_count": 9,
+            },
+            "citation_numbers": {
+                "latexd_citation_count": 2, "pdflatex_citation_count": 1,
+                "text_without_numbers": {
+                    "pdflatex_unique_token_coverage": 1.0,
+                    "latexd_unique_token_coverage": 1.0,
+                    "unique_token_jaccard": 1.0,
+                    "latexd_token_count": 15, "pdflatex_token_count": 17,
+                    "latexd_unique_token_count": 9, "pdflatex_unique_token_count": 9,
+                },
             },
             "page_checks": checks([50, 50], [50, 50]),
             "all_pages_raster": {
@@ -85,6 +97,7 @@ class CorpusCoverageTests(unittest.TestCase):
             "manifest_sha256": manifest_digest(self.manifest),
             "raster_dpi": 36,
             "page_checks": PAGE_CHECKS,
+            "citation_numbers": CITATION_METHOD,
             "oracle_details": ORACLE_DETAILS,
             "case_timeout_seconds": 300,
             "memory_limit_mib": 3072,
@@ -261,6 +274,7 @@ class CorpusCoverageTests(unittest.TestCase):
     def test_page_checks_count_only_pages_beyond_the_reference(self):
         comparison = self.first["pdf_comparison"]
         comparison["text"]["latexd_token_count"] = 9
+        comparison["citation_numbers"]["text_without_numbers"]["latexd_token_count"] = 6
         for page, ink in zip(comparison["all_pages_raster"]["pages"], (10, 0)):
             page["latexd_ink_pixel_count"] = ink
         comparison["page_checks"] = checks([10, 0], [50, 50], [6, 300])
@@ -291,6 +305,43 @@ class CorpusCoverageTests(unittest.TestCase):
         for shard in self.shards:
             del shard["run"]["page_checks"]
         with self.assertRaisesRegex(ValueError, "undeclared page checks"):
+            self.merge()
+
+    def test_metrics_without_citation_numbers_stay_next_to_the_raw_ones(self):
+        for shard in self.shards:
+            for row in shard["cases"]:
+                row["pdf_comparison"]["citation_numbers"]["text_without_numbers"].update(
+                    pdflatex_unique_token_coverage=0.9
+                )
+        result = self.merge()
+        self.assertEqual(result["cases"][0]["text_recall"], 1.0)
+        self.assertEqual(result["cases"][0]["without_citation_numbers"], {
+            "latexd_citations": 2, "pdflatex_citations": 1,
+            "text_recall": 0.9, "text_precision": 1.0, "text_jaccard": 1.0,
+        })
+        self.assertIn("| Initial | 200 | 100 | 1.0000 | 0.9000 | 1.0000 |", markdown(result))
+
+    def test_metrics_without_citation_numbers_cannot_replace_a_raw_gate(self):
+        case = self.cases[0]
+        self.first["pdf_comparison"]["text"]["pdflatex_unique_token_coverage"] = 0.1
+        self.assertGreater(case["min_pdflatex_unique_token_coverage"], 0.1)
+        with self.assertRaisesRegex(ValueError, "missing comparison findings"):
+            self.merge()
+
+    def test_malformed_citation_numbers_are_rejected(self):
+        data = self.first["pdf_comparison"]["citation_numbers"]
+        text = data["text_without_numbers"]
+        for target, change in (
+            (data, {"latexd_citation_count": -1}), (data, {"latexd_citation_count": True}),
+            (data, {"latexd_citation_count": 0}), (data, {"latexd_citation_count": 4}),
+            (data, {"pdflatex_citation_count": "private"}), (text, {"latexd_token_count": 19}),
+            (text, {"unique_token_jaccard": 1.5}), (text, {"latexd_unique_token_count": None}),
+        ):
+            with self.subTest(change=change), patch.dict(target, change), self.assertRaises(ValueError):
+                self.merge()
+        for shard in self.shards:
+            del shard["run"]["citation_numbers"]
+        with self.assertRaisesRegex(ValueError, "undeclared citation numbers"):
             self.merge()
 
     def test_region_counts_are_pooled_and_name_the_weak_part(self):
@@ -324,13 +375,16 @@ class CorpusCoverageTests(unittest.TestCase):
 
     def test_summaries_from_before_the_added_details_still_combine(self):
         for shard in self.shards:
-            del shard["run"]["oracle_details"], shard["run"]["page_checks"]
+            for key in ("oracle_details", "page_checks", "citation_numbers"):
+                del shard["run"][key]
             for row in shard["cases"]:
-                del row["first_page_raster"], row["text_regions"], row["pdf_comparison"]["page_checks"]
+                del row["first_page_raster"], row["text_regions"]
+                del row["pdf_comparison"]["page_checks"], row["pdf_comparison"]["citation_numbers"]
         result = self.merge()
         self.assertEqual(result["summary"]["clean"], 100)
         self.assertNotIn("First-page raster", markdown(result))
         self.assertNotIn("Page checks", markdown(result))
+        self.assertNotIn("citation numbers", markdown(result))
 
     def allow(self, *findings):
         """Review findings of the first paper, whatever the committed manifest allows."""

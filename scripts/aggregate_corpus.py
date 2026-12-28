@@ -17,7 +17,7 @@ from page_alignment import (
     MAX_PAGES, MAX_TOKENS, METHOD, MIN_COMMON, MIN_DICE, UNAVAILABLE, alignment_metrics,
 )
 from page_checks import METHOD as PAGE_CHECKS, PAGE_KINDS, SIDES, checked_page_checks, page_check_metrics
-from pdf_diff import evaluate_pdf_comparison
+from pdf_diff import CITATION_METHOD, evaluate_pdf_comparison
 from run_suite import DEFAULT_MANIFEST, REVISION, manifest_digest
 
 
@@ -97,6 +97,26 @@ def checked_page_metrics(comparison: dict, actual: int, reference: int) -> dict:
     counts = [comparison["text"][f"{side}_token_count"] for side in SIDES]
     require(all(type(value) is int and value >= 0 for value in counts), "invalid token count")
     return page_check_metrics(comparison)
+
+
+def checked_citation_numbers(comparison: dict) -> dict:
+    """The raw metric stays the gate. This one only shows what the numbers contribute."""
+    data = comparison["citation_numbers"]
+    raw, text = comparison["text"], data["text_without_numbers"]
+    counts = {side: data[f"{side}_citation_count"] for side in SIDES}
+    for side in SIDES:
+        require(type(counts[side]) is int and counts[side] >= 0, "invalid citation count")
+        for key in (f"{side}_token_count", f"{side}_unique_token_count"):
+            require(type(text[key]) is int and 0 <= text[key], "invalid token count")
+        # Each citation has a number, and nothing else is removed.
+        removed = raw[f"{side}_token_count"] - text[f"{side}_token_count"]
+        require(removed >= counts[side] and (removed == 0) == (counts[side] == 0), "inconsistent citation count")
+    return {
+        **{f"{side}_citations": counts[side] for side in SIDES},
+        "text_recall": ratio(text["pdflatex_unique_token_coverage"]),
+        "text_precision": ratio(text["latexd_unique_token_coverage"]),
+        "text_jaccard": ratio(text["unique_token_jaccard"]),
+    }
 
 
 def checked_raster_cause(case: dict, report: dict) -> dict:
@@ -188,6 +208,10 @@ def checked_case(case: dict, report: dict, run: dict) -> dict:
         row["page_checks"] = checked_page_metrics(comparison, actual, reference)
     else:
         require("page_checks" not in comparison, "undeclared page checks")
+    if "citation_numbers" in run:
+        row["without_citation_numbers"] = checked_citation_numbers(comparison)
+    else:
+        require("citation_numbers" not in comparison, "undeclared citation numbers")
     if "oracle_details" in run:
         row["first_page_raster"] = checked_raster_cause(case, report)
         row["text_regions"] = checked_text_regions(report["text_regions"])
@@ -213,6 +237,14 @@ def page_check_totals(entries: list[dict]) -> dict:
         result[f"extra_{kind}_pages"] = sum(counts)
     for key in ("first_page_ink_share", "token_count_ratio"):
         result[f"min_{key}"] = min((e[key] for e in entries if e[key] is not None), default=None)
+    return result
+
+
+def citation_totals(rows: list[dict]) -> dict:
+    result = {f"{side}_citations": sum(r["without_citation_numbers"][f"{side}_citations"] for r in rows) for side in SIDES}
+    for key in ("text_recall", "text_precision", "text_jaccard"):
+        for prefix, values in (("raw", rows), ("without_numbers", [r["without_citation_numbers"] for r in rows])):
+            result[f"median_{prefix}_{key}"] = statistics.median(v[key] for v in values) if values else None
     return result
 
 
@@ -244,6 +276,7 @@ def totals(rows: list[dict]) -> dict:
         ) if aligned else None,
     }
     result["page_checks"] = page_check_totals([row["page_checks"] for row in measured if "page_checks" in row])
+    result["citation_numbers"] = citation_totals([row for row in measured if "without_citation_numbers" in row])
     causes = [row["first_page_raster"]["status"] for row in measured if "first_page_raster" in row]
     result["first_page_raster"] = {status: causes.count(status) for status in RASTER_STATUSES}
     result["text_regions"] = region_totals([row["text_regions"] for row in measured if "text_regions" in row])
@@ -271,6 +304,7 @@ def aggregate(manifest: dict, tier: str, shards: list[dict], rechecks: list[dict
     require(isinstance(run, dict), "missing run metadata")
     require(run.get("page_alignment", METHOD) == METHOD, "unsupported page alignment")
     require(run.get("page_checks", PAGE_CHECKS) == PAGE_CHECKS, "unsupported page checks")
+    require(run.get("citation_numbers", CITATION_METHOD) == CITATION_METHOD, "unsupported citation numbers")
     require(run.get("oracle_details", ORACLE_DETAILS) == ORACLE_DETAILS, "unsupported oracle details")
     for key in ("latexd_revision", "suite_revision"):
         require(isinstance(run[key], str) and REVISION.fullmatch(run[key]), f"invalid {key}")
@@ -321,6 +355,7 @@ def aggregate(manifest: dict, tier: str, shards: list[dict], rechecks: list[dict
         "raster_dpi": run["raster_dpi"],
         "page_alignment": run.get("page_alignment"),
         "page_checks": run.get("page_checks"),
+        "citation_numbers": run.get("citation_numbers"),
         "oracle_details": run.get("oracle_details"),
         "case_timeout_seconds": run["case_timeout_seconds"],
         "memory_limit_mib": run["memory_limit_mib"],
@@ -353,6 +388,26 @@ def page_check_markdown(scopes: dict) -> list[str]:
         cells = counts + ["n/a" if value is None else f"{value:.3f}" for value in lowest]
         lines.append(f"| {label} | {data['papers']} | " + " | ".join(cells) + " |")
     return [*lines, "", "Page counts are pages more than the oracle has, followed by the number of papers.", ""]
+
+
+def citation_markdown(scopes: dict) -> list[str]:
+    lines = [
+        "### Text metrics with and without citation numbers",
+        "",
+        "| Scope | Citations latexd | Citations oracle | Median recall | Without numbers "
+        "| Median precision | Without numbers | Median Jaccard | Without numbers |",
+        "| --- |" + " ---: |" * 8,
+    ]
+    for label, entry in scopes.items():
+        data = entry["citation_numbers"]
+        medians = [
+            data[f"median_{prefix}_{key}"] for key in ("text_recall", "text_precision", "text_jaccard")
+            for prefix in ("raw", "without_numbers")
+        ]
+        cells = ["n/a" if value is None else f"{value:.4f}" for value in medians]
+        counts = " | ".join(str(data[f"{side}_citations"]) for side in SIDES)
+        lines.append(f"| {label} | {counts} | " + " | ".join(cells) + " |")
+    return [*lines, "", "Gates use the raw metrics.", ""]
 
 
 def raster_markdown(result: dict, groups: dict) -> list[str]:
@@ -441,6 +496,8 @@ def markdown(result: dict) -> str:
         lines.extend(["", "Page totals and medians cover scored PDFs only. Gates use the original page indices.", ""])
     if result["page_checks"]:
         lines.extend(page_check_markdown({**groups, **result["by_render_mode"]}))
+    if result["citation_numbers"]:
+        lines.extend(citation_markdown(groups))
     if result["oracle_details"]:
         lines.extend(raster_markdown(result, groups))
         lines.extend(region_markdown(groups))

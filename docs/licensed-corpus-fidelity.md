@@ -103,6 +103,16 @@ reference: some references have blank pages or text in clipped figures too.
 The checks see what is in the PDF. They miss images and rules outside the page,
 and symbols that latexd replaces when it writes the PDF.
 
+## Citation numbers
+
+A renderer that numbers its references differently changes many tokens at once.
+`citation_numbers` therefore repeats the text metrics without bracketed numbers
+such as `[7]`, `[2, 5]` or `[3-6]` on either side, and counts the brackets of
+each PDF. A large difference between the raw metric and this one means that the
+numbers are wrong, not the prose. Superscript numbers and author-year citations
+are not recognized. An interval such as `[1, 2]` is removed too. The raw metric
+is still the gate, and the aggregate prints both side by side.
+
 ## Page correspondence
 
 An inserted page can lower the ink overlap of every later page. The licensed

@@ -17,6 +17,11 @@ from page_checks import page_checks as check_pages, text_overflow_by_page
 
 
 TOKEN = re.compile(r"[^\W_]+(?:['’-][^\W_]+)*", re.UNICODE)
+CITATION_METHOD = "bracketed_citation_numbers_v1"
+# [7], [2, 5] or [3-6, 11]. Superscript numbers and author-year labels are not recognized.
+CITATION_NUMBERS = re.compile(
+    r"\[\s*[1-9][0-9]{0,2}(?:\s*[,;\u2013-]\s*[1-9][0-9]{0,2})*\s*\]"
+)
 REQUIRED_PDF_TOOLS = ("pdfinfo", "pdftotext", "pdftoppm")
 
 
@@ -53,9 +58,13 @@ def normalized_pdf_tokens(pdf: Path) -> list[str]:
 
 
 def _tokens_by_page(pdf: Path) -> list[list[str]]:
+    return _split_pages(_normalized_text(pdf))
+
+
+def _split_pages(text: str) -> list[list[str]]:
     # Leave excess separators in the last string. They remain token boundaries
     # for global metrics, and the page limit prevents an oversized alignment.
-    pages = _normalized_text(pdf).split("\f", MAX_PAGES + 1)
+    pages = text.split("\f", MAX_PAGES + 1)
     # Poppler terminates even the last page with a form feed. Preserve any
     # blank pages preceding that terminator, including a final blank page.
     if len(pages) > 1 and not pages[-1].strip():
@@ -161,6 +170,17 @@ def text_overlap_metrics(latexd_tokens: list[str], pdflatex_tokens: list[str]) -
         ),
         "latexd_unique_token_coverage": round(len(common) / max(len(latexd_unique), 1), 6),
         "unique_token_jaccard": round(len(common) / max(len(union), 1), 6),
+    }
+
+
+def citation_number_metrics(latexd_text: str, pdflatex_text: str) -> dict[str, object]:
+    """Repeat the text metrics without bracketed citation numbers on either side."""
+    latexd, latexd_count = CITATION_NUMBERS.subn(" ", latexd_text)
+    pdflatex, pdflatex_count = CITATION_NUMBERS.subn(" ", pdflatex_text)
+    return {
+        "latexd_citation_count": latexd_count,
+        "pdflatex_citation_count": pdflatex_count,
+        "text_without_numbers": text_overlap_metrics(TOKEN.findall(latexd), TOKEN.findall(pdflatex)),
     }
 
 
@@ -287,6 +307,7 @@ def compare_pdfs(
     artifact_dir: Path | None = None,
     page_alignment: bool = False,
     page_checks: bool = False,
+    citation_numbers: bool = False,
 ) -> dict[str, object]:
     latexd_pages = pdf_page_count(latexd_pdf)
     pdflatex_pages = pdf_page_count(pdflatex_pdf)
@@ -304,6 +325,7 @@ def compare_pdfs(
             artifact_dir,
             page_alignment,
             page_checks,
+            citation_numbers,
         )
 
 
@@ -318,6 +340,7 @@ def _compare_pdf_rasters(
     artifact_dir: Path | None,
     page_alignment: bool,
     page_checks: bool,
+    citation_numbers: bool,
 ) -> dict[str, object]:
     latexd_rasters = rasterize_pages(
         latexd_pdf, raster_dir / "latexd", raster_dpi, expected_pages=latexd_page_count
@@ -376,7 +399,8 @@ def _compare_pdf_rasters(
     }
     if page_alignment:
         del latexd, pdflatex  # Release the final indexed pair before reading shifted pages.
-        left, right = _tokens_by_page(latexd_pdf), _tokens_by_page(pdflatex_pdf)
+        texts = _normalized_text(latexd_pdf), _normalized_text(pdflatex_pdf)
+        left, right = map(_split_pages, texts)
         comparison["text"] = text_overlap_metrics(
             list(chain.from_iterable(left)), list(chain.from_iterable(right))
         )
@@ -398,6 +422,10 @@ def _compare_pdf_rasters(
         comparison["text"] = text_overlap_metrics(
             normalized_pdf_tokens(latexd_pdf), normalized_pdf_tokens(pdflatex_pdf)
         )
+    if citation_numbers:
+        if not page_alignment:
+            texts = _normalized_text(latexd_pdf), _normalized_text(pdflatex_pdf)
+        comparison["citation_numbers"] = citation_number_metrics(*texts)
     if page_checks:
         comparison["page_checks"] = check_pages(ink, {
             "latexd": _text_overflow(latexd_pdf, latexd_page_count),

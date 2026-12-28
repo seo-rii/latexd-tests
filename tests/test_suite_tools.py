@@ -32,6 +32,8 @@ from manifest import (  # noqa: E402
 )
 from oracle_details import first_page_raster, text_regions  # noqa: E402
 from pdf_diff import (  # noqa: E402
+    CITATION_NUMBERS,
+    citation_number_metrics,
     GrayscaleRaster,
     compare_pdfs,
     evaluate_pdf_comparison,
@@ -607,7 +609,8 @@ class SummaryTests(unittest.TestCase):
                 result = evaluate_case_fidelity(case, report, raster_dpi=36)
 
         compare.assert_called_once_with(
-            internal_pdf, oracle_pdf, raster_dpi=36, page_alignment=True, page_checks=True
+            internal_pdf, oracle_pdf, raster_dpi=36, page_alignment=True, page_checks=True,
+            citation_numbers=True,
         )
         self.assertEqual(result["render_mode"], "semantic_layout")
         self.assertEqual(result["expected_render_mode"], "semantic_layout")
@@ -760,6 +763,26 @@ class PdfDiffTests(unittest.TestCase):
                 pages = list(rasterize_pages(Path("paper.pdf"), prefix, 72))
 
             self.assertEqual([page.pixels for page in pages], [b"\x01", b"\x02", b"\x0a"])
+
+    def test_citation_numbers_are_removed_from_both_sides_and_counted(self) -> None:
+        cases = {
+            "as shown [12]. next": ("as shown  . next", 1),
+            "[1, 2] and [3\u20135,\n11] and [7;8]": ("  and   and  ", 3),
+            # Years, intervals from zero, sizes and author-year labels are text.
+            "in [2019] on [0, 1] with [1024] by [smith 20] and [a1]": (None, 0),
+        }
+        for text, (expected, count) in cases.items():
+            with self.subTest(text=text):
+                changed, found = CITATION_NUMBERS.subn(" ", text)
+                self.assertEqual(found, count)
+                self.assertEqual(changed, text if expected is None else expected)
+
+        metrics = citation_number_metrics("alpha [1] beta 7 [9]", "alpha [2, 3] beta 7")
+        self.assertEqual((metrics["latexd_citation_count"], metrics["pdflatex_citation_count"]), (2, 1))
+        self.assertEqual(metrics["text_without_numbers"]["unique_token_jaccard"], 1.0)
+        self.assertEqual(metrics["text_without_numbers"]["latexd_token_count"], 3)
+        raw = text_overlap_metrics(["alpha", "1", "beta", "7", "9"], ["alpha", "2", "3", "beta", "7"])
+        self.assertLess(raw["unique_token_jaccard"], 0.5)
 
     def test_text_overlap_metrics_uses_pdflatex_as_coverage_baseline(self) -> None:
         metrics = text_overlap_metrics(["a", "b", "extra"], ["a", "b", "c", "d"])

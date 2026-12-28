@@ -119,6 +119,13 @@ class PageCheckTests(unittest.TestCase):
             result = compare_pdfs(latexd, reference, raster_dpi=36, page_checks=True)
             swapped = compare_pdfs(reference, latexd, raster_dpi=36, page_checks=True)
             plain = compare_pdfs(latexd, reference, raster_dpi=36)
+            cited = write_pdf(root / "cited.pdf", [text(20, 100, "shown before [12, 13]")])
+            for aligned in (False, True):
+                numbers = compare_pdfs(
+                    cited, reference, raster_dpi=36, page_alignment=aligned, citation_numbers=True
+                )["citation_numbers"]
+                self.assertEqual((numbers["latexd_citation_count"], numbers["pdflatex_citation_count"]), (1, 0))
+                self.assertEqual(numbers["text_without_numbers"]["latexd_token_count"], 2)
         self.assertNotIn("page_checks", plain)
         self.assertNotIn("words", json.dumps(result))
         checks = result.pop("page_checks")

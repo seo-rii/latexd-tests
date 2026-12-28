@@ -17,7 +17,7 @@ from manifest import FINDINGS, read_manifest, select_cases, select_shard
 from oracle_details import METHOD as ORACLE_DETAILS, first_page_raster, text_regions
 from page_alignment import METHOD
 from page_checks import METHOD as PAGE_CHECKS
-from pdf_diff import compare_pdfs, evaluate_pdf_comparison
+from pdf_diff import CITATION_METHOD, compare_pdfs, evaluate_pdf_comparison
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -154,7 +154,7 @@ def evaluate_case_fidelity(
     render_mode = classify_render_mode(artifact_paths["internal_document_ir"])
     comparison = compare_pdfs(
         artifact_paths["internal_pdf"], artifact_paths["oracle_pdf"],
-        raster_dpi=raster_dpi, page_alignment=True, page_checks=True,
+        raster_dpi=raster_dpi, page_alignment=True, page_checks=True, citation_numbers=True,
     )
     thresholds = {
         field: case[field] for field in FIDELITY_THRESHOLD_FIELDS if field in case
@@ -301,6 +301,7 @@ def main() -> None:
         "raster_dpi": args.raster_dpi,
         "page_alignment": METHOD,
         "page_checks": PAGE_CHECKS,
+        "citation_numbers": CITATION_METHOD,
         "oracle_details": ORACLE_DETAILS,
     }
     args.report_dir.mkdir(parents=True, exist_ok=True)
