@@ -243,6 +243,10 @@ The script changes nothing in these cases:
 - The render mode of a paper changed.
 - A run misses an existing floor. After a review, name the paper with
   `--loosen ARXIV_ID` to lower only the floors that it misses.
+- A new ratio floor would be 0. Such a floor can never fail.
+
+If a loosened `min_page_ink_iou` would be 0, the script removes the field and
+prints `null` for it.
 
 A floor that still holds is kept even if the measured value with headroom would
 allow a lower one, so repeated calibration only tightens. Fix known defects

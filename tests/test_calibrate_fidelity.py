@@ -118,6 +118,16 @@ class CalibrationTests(unittest.TestCase):
         self.assertEqual(self.cases[name]["max_page_count_delta"], 10)
         self.assertEqual(self.cases[name]["min_unique_token_jaccard"], 0.98)
 
+    def test_a_floor_that_could_never_fail_is_not_written(self):
+        with patch.dict(self.row(0, self.discovery), mean_ink_iou=0.015):
+            with self.assertRaisesRegex(ValueError, "min_mean_page_ink_iou would be 0"):
+                self.calibrate()
+            self.assertEqual(self.manifest, self.before)
+        name, findings = "1406.2661", ["page_ink_iou_below_threshold"]
+        self.row(1, name).update(min_ink_iou=0.009, metric_findings=findings, unexpected_findings=findings)
+        self.assertEqual(self.calibrate(name)["loosened"], {name: {"min_page_ink_iou": None}})
+        self.assertNotIn("min_page_ink_iou", self.cases[name])
+
     def test_a_loosening_flag_must_be_needed_and_name_a_paper_of_the_tier(self):
         with self.assertRaisesRegex(ValueError, "nothing to loosen"):
             self.calibrate("1406.2661")

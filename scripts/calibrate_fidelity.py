@@ -121,9 +121,12 @@ def calibrate(manifest: dict, runs: list[dict], loosen: set[str]) -> dict:
                 update[field] = floor if current is None else tighter(floor, current)
                 summary["tightened"] += update[field] != current
             else:
-                missed[field] = update[field] = floor
+                # Remove a page floor of 0, so that nobody takes it for a gate.
+                missed[field] = update[field] = floor or None
                 if name not in loosen:
                     blocked.append(f"{name}: {field} is {current}, measured {worst}")
+            if field in RATIO_FIELDS and not update[field]:
+                blocked.append(f"{name}: {field} would be 0 and never fail, measured {worst}")
         # A floor finding without a missed floor of the paper has another cause.
         unexplained = {finding for finding in unexpected if FLOOR_FINDINGS[finding] not in missed}
         if unexplained:
@@ -144,6 +147,8 @@ def calibrate(manifest: dict, runs: list[dict], loosen: set[str]) -> dict:
         raise ValueError("refusing to calibrate:\n" + "\n".join(f"- {line}" for line in blocked))
     for case, update in changes:
         case.update(update)
+        for field in [field for field, value in update.items() if value is None]:
+            del case[field]
     validate_manifest(manifest)
     return summary
 
