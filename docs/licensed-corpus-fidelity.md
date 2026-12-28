@@ -341,8 +341,9 @@ separate from semantic-layout evidence by its required render mode.
 The table was recorded on 2026-07-17 in latexd-tests commit `3cedd6f`. The
 latexd commit was not written down, and the layout code has changed since, so
 do not compare new runs with it. The next calibration replaces the table and
-names its latexd commit. The seven `allowed_findings` entries in the manifest
-also predate the current layout code and need a new full run.
+names its latexd commit. The seven `allowed_findings` entries that existed
+before the page gates also predate the current layout code and need a new full
+run.
 
 ### Calibration from recorded runs
 
