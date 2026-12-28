@@ -165,8 +165,9 @@ unnoticed. The number of pages is in the summary.
 
 These numbers come from a release build of latexd's main branch of 2026-12-28.
 The PDFs were exported by the preview daemon, which runs the same compiler
-driver as the oracle. They are not from a run of this harness, so the next full
-run should refresh them.
+driver as the oracle. 2005.14165 exceeds the size limit of that export, so its
+page PDFs were joined. The numbers are not from a run of this harness, so the
+next full run should refresh them.
 
 ### Older entries that these measurements contradict
 
