@@ -69,11 +69,15 @@ class PageCheckTests(unittest.TestCase):
         xml = "\n".join([
             page(1, (10, 10, 180, 12)), page(2), page(3, (10, 150, 90, 12), (10, 10, 5, 12)),
             page(4, (95, 10, 5, 12)), page(5, (-30, 10, 5, 12)), page(6, (10, -80, 16, 12)),
+            page(7, (10, 190, 90, 12)).replace("private", "  "),
         ])
-        self.assertEqual(text_overflow_by_page(xml), [0, 0, 40, 7, 30, 80])
+        self.assertEqual(text_overflow_by_page(xml), [0, 0, 40, 7, 30, 80, 0])
         self.assertEqual(text_overflow_by_page(""), [])
         with self.assertRaisesRegex(RuntimeError, "contiguous"):
             text_overflow_by_page(page(2))
+        # Another Poppler format must fail instead of hiding every overflow.
+        with self.assertRaisesRegex(RuntimeError, "unknown text line"):
+            text_overflow_by_page(xml.replace('left="150"', 'left="150.5"'))
 
     def test_sparse_pages_exclude_blank_first_and_last_pages(self) -> None:
         checks = ink_checks([5, 9, 10, 0, 100, 3], [100, 100, 0, 9, 100, 4])
@@ -117,6 +121,7 @@ class PageCheckTests(unittest.TestCase):
                 FULL_PAGE + "\n" + text(150, 5, "a line that leaves the page"),
                 FULL_PAGE + "\n" + text(260, 100, "never visible"),
                 FULL_PAGE + "\n" + text(20, -30, "below"),
+                FULL_PAGE + "\n" + text(195, 100, "          "),
                 FULL_PAGE,
             ])
             reference = write_pdf(root / "pdflatex.pdf", [FULL_PAGE] * 5)
@@ -139,7 +144,7 @@ class PageCheckTests(unittest.TestCase):
         self.assertEqual(checks["latexd"]["overflow_pages"], [4, 5, 6])
         self.assertEqual(checks["pdflatex"]["overflow_pages"], [])
         self.assertLess(checks["first_page_ink_share"], 0.1)
-        self.assertEqual(len(checks["latexd"]["ink_pixel_counts"]), 7)
+        self.assertEqual(len(checks["latexd"]["ink_pixel_counts"]), 8)
         # The same defects in the reference are no findings against latexd.
         metrics = page_check_metrics(swapped)
         self.assertEqual([metrics[f"extra_{kind}_pages"] for kind in ("blank", "sparse", "overflow")], [0, 0, 0])

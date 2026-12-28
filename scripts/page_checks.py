@@ -13,13 +13,15 @@ SPARSE_INK_SHARE = 0.1
 # Room for rounded coordinates and for ascenders that Poppler estimates from the font.
 OVERFLOW_TOLERANCE_PT = 5
 XML_PAGE = re.compile(r'<page number="([0-9]+)"[^>]* height="([0-9]+)" width="([0-9]+)"')
-XML_TEXT = re.compile(r'<text top="(-?[0-9]+)" left="(-?[0-9]+)" width="(-?[0-9]+)" height="(-?[0-9]+)"')
+XML_TEXT = re.compile(r'<text top="(-?[0-9]+)" left="(-?[0-9]+)" width="(-?[0-9]+)" height="(-?[0-9]+)"[^>]*>(.*)')
+XML_TAG = re.compile(r"<[^>]*>")
 
 
 def text_overflow_by_page(xml: str) -> list[int]:
     """Measure in points how far a text line reaches out of each page of `pdftohtml -xml -zoom 1`.
 
-    pdftotext and the page rasters drop everything outside the media box.
+    pdftotext and the page rasters drop everything outside the media box. Poppler
+    gives rotated text no length, so only the start of such a line counts.
     """
     overflow: list[int] = []
     width = height = 0
@@ -29,8 +31,13 @@ def text_overflow_by_page(xml: str) -> list[int]:
             if number != len(overflow) + 1:
                 raise RuntimeError("pdftohtml page numbers are not contiguous")
             overflow.append(0)
-        elif overflow and (text := XML_TEXT.match(line)):
-            top, left, w, h = map(int, text.groups())
+        elif line.startswith("<text "):
+            text = XML_TEXT.match(line)
+            if text is None or not overflow:
+                raise RuntimeError("pdftohtml wrote an unknown text line")
+            if set(XML_TAG.sub("", text[5])) == {" "}:
+                continue
+            top, left, w, h = map(int, text.groups()[:4])
             overflow[-1] = max(overflow[-1], -top, -left, top + h - height, left + w - width)
     return overflow
 
