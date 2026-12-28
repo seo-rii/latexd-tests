@@ -14,6 +14,7 @@ import tempfile
 from pathlib import Path
 
 from manifest import FINDINGS, read_manifest, select_cases, select_shard
+from oracle_details import METHOD as ORACLE_DETAILS, first_page_raster
 from page_alignment import METHOD
 from pdf_diff import compare_pdfs, evaluate_pdf_comparison
 
@@ -91,6 +92,7 @@ def write_summary(report: dict[str, object], output: Path) -> None:
                     "normalized_common_unique_token_ratio",
                     "render_mode",
                     "expected_render_mode",
+                    "first_page_raster",
                     "pdf_comparison",
                     "metric_findings",
                     "unexpected_findings",
@@ -204,6 +206,7 @@ def read_oracle_case(path: Path, case: dict[str, object]) -> dict[str, object]:
             raise ValueError(f"invalid oracle {field}")
     if report.get("page_count_within_tolerance") is not None and type(report["page_count_within_tolerance"]) is not bool:
         raise ValueError("invalid oracle page_count_within_tolerance")
+    first_page_raster(report)
     return report
 
 
@@ -294,6 +297,7 @@ def main() -> None:
         "memory_limit_mib": args.memory_limit_mib if sys.platform != "win32" else None,
         "raster_dpi": args.raster_dpi,
         "page_alignment": METHOD,
+        "oracle_details": ORACLE_DETAILS,
     }
     args.report_dir.mkdir(parents=True, exist_ok=True)
     if not args.no_fetch:
@@ -457,6 +461,7 @@ def main() -> None:
                     )
         for field in ("title", "license", "field", "primary_category", "fidelity_profile"):
             case_report[field] = case.get(field)
+        case_report["first_page_raster"] = first_page_raster(case_report)
         unexpected = unexpected_findings(case, case_report)
         case_report["unexpected_findings"] = sorted(unexpected)
         reports.append(case_report)

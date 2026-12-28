@@ -9,6 +9,9 @@ from collections import Counter
 from pathlib import Path
 
 from manifest import FINDINGS, RENDER_MODES, read_manifest, select_cases, select_shard
+from oracle_details import (
+    METHOD as ORACLE_DETAILS, RASTER_STATUSES, checked_first_page_raster, raster_status_matches,
+)
 from page_alignment import (
     MAX_PAGES, MAX_TOKENS, METHOD, MIN_COMMON, MIN_DICE, UNAVAILABLE, alignment_metrics,
 )
@@ -79,6 +82,17 @@ def checked_alignment(comparison: dict, actual: int, reference: int, indexed: li
         "inconsistent alignment metrics",
     )
     return {"status": status, **metrics}
+
+
+def checked_raster_cause(case: dict, report: dict) -> dict:
+    """The status must explain the first-page finding, or its absence."""
+    data = checked_first_page_raster(report["first_page_raster"])
+    require(
+        raster_status_matches(data, case["min_first_page_ink_ratio"])
+        and (data["status"] != "pass") == ("first_page_raster_gross_failure" in report["metric_findings"]),
+        "first-page raster status contradicts the findings",
+    )
+    return data
 
 
 def checked_case(case: dict, report: dict, run: dict) -> dict:
@@ -155,6 +169,10 @@ def checked_case(case: dict, report: dict, run: dict) -> dict:
         row["page_alignment"] = checked_alignment(comparison, actual, reference, ious)
     else:
         require("page_alignment" not in comparison, "undeclared page alignment")
+    if "oracle_details" in run:
+        row["first_page_raster"] = checked_raster_cause(case, report)
+    else:
+        require(report.get("first_page_raster") is None, "undeclared oracle details")
     row.update(
         render_mode=mode, internal_page_count=actual, oracle_page_count=reference,
         common_pages=common, unmatched_pages=abs(actual - reference),
@@ -193,6 +211,8 @@ def totals(rows: list[dict]) -> dict:
             entry["mean_ink_iou_including_gaps"] for entry in aligned
         ) if aligned else None,
     }
+    causes = [row["first_page_raster"]["status"] for row in measured if "first_page_raster" in row]
+    result["first_page_raster"] = {status: causes.count(status) for status in RASTER_STATUSES}
     return result
 
 
@@ -216,6 +236,7 @@ def aggregate(manifest: dict, tier: str, shards: list[dict], rechecks: list[dict
     run = shards[0]["run"]
     require(isinstance(run, dict), "missing run metadata")
     require(run.get("page_alignment", METHOD) == METHOD, "unsupported page alignment")
+    require(run.get("oracle_details", ORACLE_DETAILS) == ORACLE_DETAILS, "unsupported oracle details")
     for key in ("latexd_revision", "suite_revision"):
         require(isinstance(run[key], str) and REVISION.fullmatch(run[key]), f"invalid {key}")
     require(run["tier"] == tier and run["manifest_sha256"] == digest, "tier or manifest mismatch")
@@ -264,6 +285,7 @@ def aggregate(manifest: dict, tier: str, shards: list[dict], rechecks: list[dict
         "initial_latexd_revision": run["latexd_revision"],
         "raster_dpi": run["raster_dpi"],
         "page_alignment": run.get("page_alignment"),
+        "oracle_details": run.get("oracle_details"),
         "case_timeout_seconds": run["case_timeout_seconds"],
         "memory_limit_mib": run["memory_limit_mib"],
         "initial": totals(ordered),
@@ -276,6 +298,34 @@ def aggregate(manifest: dict, tier: str, shards: list[dict], rechecks: list[dict
         "rechecks": history,
     }
     return without_papers(result) if holdout else result
+
+
+def raster_markdown(result: dict, groups: dict) -> list[str]:
+    lines = [
+        "### First-page raster of the oracle",
+        "",
+        "| Scope | " + " | ".join(status.replace("_", " ") for status in RASTER_STATUSES) + " |",
+        "| --- |" + " ---: |" * len(RASTER_STATUSES),
+    ]
+    for label, entry in {**groups, **result["by_render_mode"]}.items():
+        counts = entry["first_page_raster"]
+        lines.append(f"| {label} | " + " | ".join(str(counts[status]) for status in RASTER_STATUSES) + " |")
+    lines.append("")
+    for case in result["cases"]:
+        cause = case.get("first_page_raster", {"status": "pass"})
+        if cause["status"] != "pass":
+            sizes = [f"{cause[side + '_width_pt']}x{cause[side + '_height_pt']}" for side in ("latexd", "oracle")]
+            ratios = [
+                "n/a" if cause[key] is None else f"{cause[key]:.3f}"
+                for key in ("ink_bbox_ratio", "ink_pixel_ratio")
+            ]
+            lines.append(
+                f"- {case['arxiv_id']}{case['version']} {cause['status']}, latexd page {sizes[0]} pt, "
+                f"oracle page {sizes[1]} pt, ink box ratio {ratios[0]}, ink ratio {ratios[1]}"
+            )
+    if lines[-1]:
+        lines.append("")
+    return lines
 
 
 def markdown(result: dict) -> str:
@@ -316,6 +366,8 @@ def markdown(result: dict) -> str:
                 f"| {data['unpaired_pdflatex_pages']} | {score} |"
             )
         lines.extend(["", "Page totals and medians cover scored PDFs only. Gates use the original page indices.", ""])
+    if result["oracle_details"]:
+        lines.extend(raster_markdown(result, groups))
     for change in result["rechecks"]:
         updated = change["recheck"]
         lines.append(f"- Rechecked {updated['arxiv_id']}{updated['version']} at `{updated['latexd_revision']}`")

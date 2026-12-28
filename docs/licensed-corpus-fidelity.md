@@ -58,6 +58,20 @@ checks for contiguous page numbers starting at one, verifies counts against
 so an incomplete raster fails evaluation. Page dimensions use top-left
 alignment and white padding. A page with no ink on either side has IoU zero.
 
+## First-page raster of the oracle
+
+The Rust oracle makes its own check of page one at 72 DPI and reports it as
+`first_page_raster_gross_failure`. The summary explains each result under
+`first_page_raster`: the oracle's status, both page sizes in points, and the ink
+of latexd divided by the ink of the reference, once for the bounding box and
+once for the pixels. The status is one of `pass`, `page_size_mismatch`,
+`blank_oracle_page`, `blank_internal_page`, `missing_major_ink_bounding_box`
+and `missing_major_ink_pixels`. The ratios are `null` if a page has no ink.
+
+The aggregator rejects a status that does not follow from the sizes, the ratios
+and the paper's `min_first_page_ink_ratio`, or that contradicts the finding. It
+counts the statuses and lists the numbers of every paper that did not pass.
+
 ## Page correspondence
 
 An inserted page can lower the ink overlap of every later page. The licensed

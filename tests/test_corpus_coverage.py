@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from aggregate_corpus import aggregate, main, markdown  # noqa: E402
 from manifest import read_manifest, select_cases  # noqa: E402
+from oracle_details import METHOD as ORACLE_DETAILS  # noqa: E402
 from page_alignment import METHOD, alignment_metrics  # noqa: E402
 from run_suite import DEFAULT_MANIFEST, checkout_revision, manifest_digest, write_summary  # noqa: E402
 
@@ -27,6 +28,11 @@ def measured(case: dict) -> dict:
         "render_mode": case.get("expected_render_mode", "semantic_layout"),
         "metric_findings": [],
         "unexpected_findings": [],
+        "first_page_raster": {
+            "status": "pass", "latexd_width_pt": 612, "latexd_height_pt": 792,
+            "oracle_width_pt": 612, "oracle_height_pt": 792,
+            "ink_bbox_ratio": 0.98, "ink_pixel_ratio": 1.25,
+        },
         "pdf_comparison": {
             "page_count": {"latexd": 2, "pdflatex": 2, "absolute_delta": 0},
             "text": {
@@ -53,6 +59,7 @@ class CorpusCoverageTests(unittest.TestCase):
             "suite_revision": "b" * 40,
             "manifest_sha256": manifest_digest(self.manifest),
             "raster_dpi": 36,
+            "oracle_details": ORACLE_DETAILS,
             "case_timeout_seconds": 300,
             "memory_limit_mib": 3072,
         }
@@ -178,6 +185,63 @@ class CorpusCoverageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing PDF comparison"):
                 self.merge()
 
+    def test_first_page_finding_is_explained_by_status_sizes_and_ink_ratios(self):
+        finding = "first_page_raster_gross_failure"
+        self.allow(finding)
+        self.first["metric_findings"] = [finding]
+        cause = self.first["first_page_raster"]
+        for change in (
+            {"status": "page_size_mismatch", "latexd_width_pt": 595, "latexd_height_pt": 842},
+            {"status": "blank_internal_page", "ink_bbox_ratio": None, "ink_pixel_ratio": None},
+            {"status": "missing_major_ink_bounding_box", "ink_bbox_ratio": 0.001},
+            {"status": "missing_major_ink_pixels", "ink_pixel_ratio": 0.002},
+        ):
+            with self.subTest(status=change["status"]), patch.dict(cause, change):
+                result = self.merge()
+                self.assertEqual(result["cases"][0]["first_page_raster"], cause)
+                counts = result["summary"]["first_page_raster"]
+                self.assertEqual((counts["pass"], counts[change["status"]]), (99, 1))
+                size = f"{cause['latexd_width_pt']}x{cause['latexd_height_pt']}"
+                self.assertIn(
+                    f"{change['status']}, latexd page {size} pt, oracle page 612x792 pt, ink box ratio ",
+                    markdown(result),
+                )
+
+    def test_inconsistent_or_missing_raster_causes_are_rejected(self):
+        cause = self.first["first_page_raster"]
+        for change in (
+            {"status": "looks_fine"}, {"status": None}, {"ink_pixel_ratio": float("nan")},
+            {"ink_pixel_ratio": float("inf")}, {"ink_bbox_ratio": "0.9"}, {"ink_bbox_ratio": -1},
+            {"ink_bbox_ratio": True}, {"ink_bbox_ratio": None}, {"latexd_width_pt": "612"},
+            {"latexd_width_pt": 0}, {"latexd_width_pt": 595}, {"note": "private excerpt"},
+            # Consistent on their own, but the case reports no first-page finding.
+            {"status": "page_size_mismatch", "latexd_width_pt": 595},
+            {"status": "missing_major_ink_pixels", "ink_pixel_ratio": 0.002},
+            {"ink_pixel_ratio": 0.002},
+        ):
+            with self.subTest(change=change), patch.dict(cause, change):
+                with self.assertRaises(ValueError):
+                    self.merge()
+        self.allow("first_page_raster_gross_failure")
+        with patch.dict(self.first, metric_findings=["first_page_raster_gross_failure"]):
+            with self.assertRaisesRegex(ValueError, "contradicts the findings"):
+                self.merge()
+        with patch.dict(self.first, first_page_raster=None), self.assertRaises(ValueError):
+            self.merge()
+        for shard in self.shards:
+            del shard["run"]["oracle_details"]
+        with self.assertRaisesRegex(ValueError, "undeclared"):
+            self.merge()
+
+    def test_summaries_from_before_the_oracle_details_still_combine(self):
+        for shard in self.shards:
+            del shard["run"]["oracle_details"]
+            for row in shard["cases"]:
+                del row["first_page_raster"]
+        result = self.merge()
+        self.assertEqual(result["summary"]["clean"], 100)
+        self.assertNotIn("First-page raster", markdown(result))
+
     def allow(self, *findings):
         """Review findings of the first paper, whatever the committed manifest allows."""
         self.cases[0]["allowed_findings"] = list(findings)
@@ -188,6 +252,7 @@ class CorpusCoverageTests(unittest.TestCase):
         self.allow("first_page_raster_gross_failure")
         row = self.first
         row.update(metric_findings=["first_page_raster_gross_failure"], oracle_page_count=3)
+        row["first_page_raster"].update(status="missing_major_ink_pixels", ink_pixel_ratio=0.001)
         comparison = row["pdf_comparison"]
         comparison["page_count"].update(pdflatex=3, absolute_delta=1)
         comparison["all_pages_raster"].update(

@@ -30,6 +30,7 @@ from manifest import (  # noqa: E402
     select_shard,
     validate_manifest,
 )
+from oracle_details import first_page_raster  # noqa: E402
 from pdf_diff import (  # noqa: E402
     GrayscaleRaster,
     compare_pdfs,
@@ -273,6 +274,24 @@ class ExtractionTests(unittest.TestCase):
                 safe_extract(archive, root / "source", "main.tex", False)
 
 
+def raw_raster(**changes) -> dict[str, object]:
+    """The first-page part of a raw oracle report, with a path that must not be exported."""
+    return {
+        "oracle_first_page_raster": "/private/oracle.png",
+        "oracle_first_page_raster_smoke": {
+            "width_px": 612, "height_px": 792, "non_white_pixel_count": 90, "non_white_bbox": None,
+        },
+        "internal_first_page_raster_smoke": {
+            "width_px": 612, "height_px": 792, "non_white_pixel_count": 45, "non_white_bbox": None,
+        },
+        "first_page_raster_gross": {
+            "status": "pass", "page_size_matches": True,
+            "internal_to_oracle_ink_bbox_ratio": 0.75, "internal_to_oracle_ink_pixel_ratio": 0.5,
+            **changes,
+        },
+    }
+
+
 class OracleReportTests(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
@@ -324,6 +343,10 @@ class OracleReportTests(unittest.TestCase):
             {**case, "oracle_page_count": "/private/source.tex"},
             {**case, "normalized_common_unique_token_ratio": ["/private/source.tex"]},
             {**case, "page_count_within_tolerance": "/private/source.tex"},
+            {**case, **raw_raster(status="/private/source.tex")},
+            {**case, **raw_raster(status="page_size_mismatch")},
+            {**case, **raw_raster(internal_to_oracle_ink_pixel_ratio="/private/source.tex")},
+            {**case, **raw_raster(), "internal_first_page_raster_smoke": None},
         ):
             invalid.append(json.dumps({"cases": [entry]}).encode())
         for payload in invalid:
@@ -337,6 +360,18 @@ class OracleReportTests(unittest.TestCase):
             unexpected_findings({"allowed_findings": ["process_failed"]}, summaries[case["arxiv_id"]]),
             {"process_failed"},
         )
+
+    def test_raster_cause_keeps_status_sizes_and_ratios_only(self) -> None:
+        self.assertEqual(
+            first_page_raster(raw_raster()),
+            {
+                "status": "pass", "latexd_width_pt": 612, "latexd_height_pt": 792,
+                "oracle_width_pt": 612, "oracle_height_pt": 792,
+                "ink_bbox_ratio": 0.75, "ink_pixel_ratio": 0.5,
+            },
+        )
+        # A failed build has no raster. The key stays, so that a reader sees the gap.
+        self.assertIsNone(first_page_raster({**raw_raster(), "first_page_raster_gross": None}))
 
     def test_only_successful_invocation_publishes_matching_raw_diagnostics(self) -> None:
         failure = {**self.case, "metric_findings": ["build_failed"], "internal_diagnostics": ["missing.sty"]}
@@ -384,6 +419,7 @@ class SummaryTests(unittest.TestCase):
                             "missing_token_sample": ["copyrighted", "sample"],
                             "render_mode": "semantic_layout",
                             "expected_render_mode": "semantic_layout",
+                            "first_page_raster": first_page_raster(raw_raster()),
                             "pdf_comparison": {
                                 "text": {
                                     "pdflatex_unique_token_coverage": 0.8,
@@ -410,6 +446,7 @@ class SummaryTests(unittest.TestCase):
             summary_case = parsed["cases"][0]
             self.assertEqual(summary_case["render_mode"], "semantic_layout")
             self.assertEqual(summary_case["field"], "natural_language_processing")
+            self.assertEqual(summary_case["first_page_raster"]["ink_pixel_ratio"], 0.5)
             self.assertEqual(
                 summary_case["pdf_comparison"]["text"]["latexd_unique_token_coverage"],
                 0.7,
