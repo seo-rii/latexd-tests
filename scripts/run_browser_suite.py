@@ -86,10 +86,12 @@ def case_metrics(project, result):
         if not isinstance(result.get(field), bool):
             raise ValueError(f"invalid {field} flag")
         row[field] = result[field]
-    for field in ("pages", "pdf_bytes", "diagnostics", "page_errors", "elapsed_ms"):
+    for field in ("pages", "painted_pages", "pdf_bytes", "diagnostics", "page_errors", "elapsed_ms"):
         if type(result.get(field)) is not int or result[field] < 0:
             raise ValueError(f"invalid {field} count")
         row[field] = result[field]
+    if row["painted_pages"] > min(3, row["pages"]):
+        raise ValueError("invalid painted_pages count")
     if result.get("stage") is not None:
         if result["stage"] not in STAGES or result.get("category") not in FAILURES:
             raise ValueError("unknown failure class")
@@ -97,7 +99,7 @@ def case_metrics(project, result):
     else:
         if (
             row["automatic"] == row["manual"] or not row["pdf"] or row["pdf_bytes"] <= 256
-            or not row["pages"] or row["page_errors"]
+            or not row["painted_pages"] or row["page_errors"]
         ):
             raise ValueError("incomplete browser success")
         row["ok"] = True
@@ -220,7 +222,7 @@ def stop_worker(worker, force):
         raise RuntimeError("browser worker exited with an error")
 
 
-def start_worker(config, expected_sha):
+def start_worker(config, expected_sha, expected_viewer_sha=None):
     worker = subprocess.Popen(
         WORKER_COMMAND, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         encoding="utf-8", start_new_session=True,
@@ -229,7 +231,10 @@ def start_worker(config, expected_sha):
         boot = exchange(worker, config, BOOT_TIMEOUT)
         if (
             not isinstance(boot, dict) or not isinstance(boot.get("sha"), str)
-            or not SHA256.fullmatch(boot["sha"]) or not isinstance(boot.get("browser"), str)
+            or not SHA256.fullmatch(boot["sha"])
+            or not isinstance(boot.get("viewer_sha256"), str)
+            or not SHA256.fullmatch(boot["viewer_sha256"])
+            or not isinstance(boot.get("browser"), str)
             or not re.fullmatch(r"\d+(\.\d+)+", boot["browser"])
             or not isinstance(boot.get("viewport"), dict)
             or any(type(boot["viewport"].get(axis)) is not int for axis in ("width", "height"))
@@ -237,8 +242,11 @@ def start_worker(config, expected_sha):
             raise ValueError("invalid browser metadata")
         if expected_sha is not None and expected_sha != boot["sha"]:
             raise ValueError("unexpected WASI SHA-256")
+        if expected_viewer_sha is not None and expected_viewer_sha != boot["viewer_sha256"]:
+            raise ValueError("unexpected viewer SHA-256")
         return worker, {
             "sha": boot["sha"],
+            "viewer_sha256": boot["viewer_sha256"],
             "browser": boot["browser"],
             "viewport": {axis: boot["viewport"][axis] for axis in ("width", "height")},
         }
@@ -271,7 +279,7 @@ def inspect_project(worker, message, timeout):
         return {
             "stage": "worker", "category": category,
             "automatic": False, "manual": manual, "pdf": False, "pages": 0, "pdf_bytes": 0,
-            "diagnostics": 0, "page_errors": 0, "elapsed_ms": elapsed,
+            "painted_pages": 0, "diagnostics": 0, "page_errors": 0, "elapsed_ms": elapsed,
         }
 
 
@@ -308,7 +316,7 @@ def run(args):
         "build": None if args.url else str(build.resolve()),
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    worker, boot = start_worker(config, args.expected_sha256)
+    worker, boot = start_worker(config, args.expected_sha256, args.expected_viewer_sha256)
     try:
         report = {
             "schema_version": 1,
@@ -317,10 +325,10 @@ def run(args):
             "selected": len(projects),
             "cases": [],
         }
-        print(f"Chromium {boot['browser']}, WASI {boot['sha']}", flush=True)
+        print(f"Chromium {boot['browser']}, WASI {boot['sha']}, viewer {boot['viewer_sha256']}", flush=True)
         for index, project in enumerate(projects, 1):
             if worker is None:
-                worker, replacement = start_worker(config, boot["sha"])
+                worker, replacement = start_worker(config, boot["sha"], boot["viewer_sha256"])
                 if replacement != boot:
                     raise ValueError("browser configuration changed after restart")
             row = measure(worker, args.corpus, project, args.case_timeout)
@@ -358,6 +366,7 @@ def main():
     target.add_argument("--url", help="Published viewer base URL")
     target.add_argument("--build", type=Path, help="Local static viewer directory")
     parser.add_argument("--expected-sha256", help="Require this decompressed WASI module SHA-256")
+    parser.add_argument("--expected-viewer-sha256", help="Require this viewer asset SHA-256")
     parser.add_argument("--output", type=Path, default=ROOT / "artifacts" / "browser.json")
     parser.add_argument("--baseline", type=Path, help="Compare against a previous browser report")
     parser.add_argument("--failed-only", action="store_true", help="Rerun baseline failures only")

@@ -120,6 +120,9 @@ selected project. A failed-only run can use a completed partial report.
 The runner reads pinned archives from `--corpus` (the fetcher's `--output`),
 checks each SHA-256, and extracts one temporary project at a time. Set
 `--expected-sha256` to require a specific decompressed WASI module digest.
+Use `--expected-viewer-sha256` to pin the frontend separately. The reported
+`viewer_sha256` covers the fetched HTML, JavaScript and CSS, hashing a sorted
+JSON array of deployment-relative URL and SHA-256 pairs.
 
 The runner caches the viewer assets at startup. Each import uses a fresh
 offline context with service workers and WebSockets blocked. Only cached
@@ -127,10 +130,14 @@ GETs can be replayed, including after a compiler worker restart. The runner
 records automatic entry selection separately and retries a different pinned
 entry through **Compile from**. Success requires a newer saved revision,
 rendered SVG pages matching the preview's page IDs, a fresh local PDF blob
-with a header and end marker, and no uncaught page errors. When the viewer
-mounts page contents on demand, the harness checks every SVG viewport and
-scrolls to the first, middle and last pages to verify the rendered state.
-This checks output availability. Use the native suite above to measure content and visual fidelity.
+with a header and end marker, and no uncaught page errors. The harness checks
+every SVG viewport and visits the distinct first, middle and last pages.
+Each must intersect the clipped preview and finish mounting. The report's
+`painted_pages` counts sampled pages with a visible, nonzero-size glyph path,
+text, image or rule element. At least one sampled page must have such content.
+This allows individual blank pages and rejects a preview of empty SVG shells.
+This checks output availability. Use the native suite above to measure content
+and visual fidelity.
 
 The report contains versioned IDs, fixed failure classes, build and browser
 metadata, counts and timings. It excludes source text, local paths and PDFs.
@@ -150,8 +157,8 @@ even when Chromium stops responding. A stalled worker records `worker/timeout`.
 An unexpected exit records `worker/worker_exit`. A page crash records
 `worker/renderer_crash` even when the browser remains connected.
 The failed project stays in the report. Before the next project the runner
-starts a clean worker and verifies the original WASI digest, Chromium version
-and viewport. Startup failures, changed builds and invalid replies stop the
+starts a clean worker and verifies the original frontend and WASI digests,
+Chromium version and viewport. Startup failures, changed builds and invalid replies stop the
 run without overwriting the last valid report.
 
 Set `LATEXD_BROWSER_VIEWER=../latexd/web/apps/viewer` when running

@@ -68,6 +68,18 @@ async function openViewer(context, base, boot = false, build = null) {
   return page;
 }
 
+// Hash the fetched frontend independently of the decompressed WASI module.
+// Ignore delivery order, deployment origin and unrelated optional assets.
+function viewerDigest(base) {
+  const files = [...cache.keys()].filter(url =>
+    url === base || /\.(?:html|css|m?js)$/i.test(new URL(url).pathname)
+  ).sort().map(url => [
+    url.slice(base.length), createHash("sha256").update(cache.get(url).body).digest("hex"),
+  ]);
+  if (!files.length || files[0][0] !== "") throw new Error("Missing viewer document");
+  return createHash("sha256").update(JSON.stringify(files)).digest("hex");
+}
+
 async function boot(browser, base, build) {
   const context = await browser.newContext({ viewport, serviceWorkers: "block", offline: !!build });
   try {
@@ -80,7 +92,7 @@ async function boot(browser, base, build) {
     if (gzip && !modules[0].endsWith("/latexd-wasi-" + sha + ".gzip.bin")) {
       throw new Error("WASI asset digest does not match its filename");
     }
-    return { sha, viewport, browser: browser.version() };
+    return { sha, viewer_sha256: viewerDigest(base), viewport, browser: browser.version() };
   } finally {
     await context.close();
   }
@@ -110,15 +122,35 @@ function countPages(preview) {
 // glyphs and links. Exercise the content lifecycle as well as counting slots.
 async function visitRenderedPages(page, preview, count) {
   const pages = preview.locator(".display-list-page");
-  if (!await preview.locator(".display-list-page[data-page-rendered]").count()) return;
+  const deferred = !!await preview.locator(".display-list-page[data-page-rendered]").count();
+  let painted = 0;
   for (const index of new Set([0, Math.floor(count / 2), count - 1])) {
     const slot = pages.nth(index);
     await slot.evaluate(element => element.scrollIntoView({ block: "center", behavior: "instant" }));
-    await page.waitForFunction(({ selector, index }) => {
-      const page = document.querySelector(selector)?.querySelectorAll(".display-list-page")[index];
-      return page?.dataset.pageRendered === "true" && !!page.querySelector("svg > defs");
-    }, { selector, index }, { timeout: 10000 });
+    await page.waitForFunction(({ selector, index, deferred }) => {
+      const viewport = document.querySelector(selector);
+      const slot = viewport?.querySelectorAll(".display-list-page")[index];
+      const svg = slot?.querySelector(":scope > svg");
+      if (!svg || (deferred && slot.dataset.pageRendered !== "true")) return false;
+      const box = svg.getBoundingClientRect();
+      const clip = viewport.getBoundingClientRect();
+      return Math.min(box.right, clip.right, innerWidth) > Math.max(box.left, clip.left, 0)
+        && Math.min(box.bottom, clip.bottom, innerHeight) > Math.max(box.top, clip.top, 0);
+    }, { selector, index, deferred }, { timeout: 10000 });
+    // Definitions, destination anchors and transparent hit targets remain
+    // mounted without ink. Check the viewer's actual output primitives.
+    if (await slot.evaluate(element => {
+      const svg = element.querySelector(":scope > svg");
+      for (const node of svg.querySelectorAll("a path[d], a text, a image[href], :scope > rect")) {
+        if (node.localName === "text" && !node.textContent.trim()) continue;
+        const box = node.getBoundingClientRect();
+        if (box.width > 0 && box.height > 0 &&
+            node.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return true;
+      }
+      return false;
+    })) painted++;
   }
+  return painted;
 }
 
 async function pdfSize(link, previous) {
@@ -139,7 +171,7 @@ function classify(status) {
 async function inspect(browser, base, { folder, entry }) {
   const context = await browser.newContext({ viewport, serviceWorkers: "block", offline: true });
   const result = {
-    automatic: false, manual: false, pages: 0, pdf: false, pdf_bytes: 0,
+    automatic: false, manual: false, pages: 0, painted_pages: 0, pdf: false, pdf_bytes: 0,
     page_errors: 0, diagnostics: 0,
   };
   let stage = "boot";
@@ -177,7 +209,10 @@ async function inspect(browser, base, { folder, entry }) {
     stage = "preview";
     result.pages = await preview.evaluate(countPages);
     if (result.pages === 0) throw new Error();
-    await visitRenderedPages(page, preview, result.pages);
+    result.painted_pages = await visitRenderedPages(page, preview, result.pages);
+    // A single blank page may be intentional. The selected paper projects
+    // must have content on at least one of the sampled pages.
+    if (!result.painted_pages) throw new Error();
     result.diagnostics = await preview.locator(".browser-diagnostics p").count();
     stage = "pdf";
     result.pdf_bytes = await link.evaluate(pdfSize, previous);

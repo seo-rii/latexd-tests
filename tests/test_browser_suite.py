@@ -23,7 +23,7 @@ from run_browser_suite import (  # noqa: E402
 def success():
     return {
         "automatic": True, "manual": False, "pages": 2, "pdf": True, "pdf_bytes": 4096,
-        "page_errors": 0, "diagnostics": 3, "elapsed_ms": 1234,
+        "painted_pages": 2, "page_errors": 0, "diagnostics": 3, "elapsed_ms": 1234,
     }
 
 
@@ -34,7 +34,7 @@ class BrowserSuiteTests(unittest.TestCase):
         self.first = self.projects[0]
         self.key = self.first["arxiv_id"]
         self.rows = [case_metrics(project, success()) for project in self.projects]
-        self.rows[0].update(ok=False, stage="compile", category="other", pages=0, pdf=False)
+        self.rows[0].update(ok=False, stage="compile", category="other", pages=0, painted_pages=0, pdf=False)
         self.baseline = {"cases": self.rows}
 
     def select(self, ids=(), failed_only=False):
@@ -111,8 +111,14 @@ class BrowserSuiteTests(unittest.TestCase):
     def test_metrics_discard_untrusted_text_and_reject_impossible_success(self):
         result = dict(success(), path="private path", message="private excerpt")
         self.assertNotIn("private", json.dumps(case_metrics(self.first, result)))
+        self.assertTrue(case_metrics(self.first, dict(result, painted_pages=1))["ok"])
+        del result["painted_pages"]
+        with self.assertRaisesRegex(ValueError, "painted_pages"):
+            case_metrics(self.first, result)
         for change in (
             {"pages": 0}, {"pdf": False}, {"pdf_bytes": 256}, {"page_errors": 1},
+            {"painted_pages": 0}, {"painted_pages": True}, {"painted_pages": 3},
+            {"painted_pages": -1}, {"pages": 120, "painted_pages": 4},
             {"pages": True}, {"manual": True}, {"automatic": False}, {"diagnostics": "secret"},
             {"stage": "compile", "category": "private excerpt"},
         ):
@@ -143,6 +149,70 @@ class BrowserSuiteTests(unittest.TestCase):
                     measure(None, corpus, project)
                 send.assert_called_once()
 
+    @unittest.skipUnless(os.environ.get("LATEXD_BROWSER_VIEWER"), "requires Chromium")
+    def test_hollow_svg_cannot_pass_and_frontend_hash_covers_scripts_and_css(self):
+        viewer = Path(os.environ["LATEXD_BROWSER_VIEWER"]).resolve()
+        with tempfile.TemporaryDirectory() as directory:
+            build = Path(directory)
+            (build / "wasi").mkdir()
+            (build / "wasi/test.wasm").write_bytes(b"test module")
+            project = build / "project"
+            project.mkdir()
+            (project / "main.tex").write_text("sample", encoding="ascii")
+            (build / "index.html").write_text("""
+                <link rel="stylesheet" href="style.css">
+                <input type="file" webkitdirectory>
+                <select aria-label="LaTeX file"><option>main.tex</option></select>
+                <div class="editor-status__badge--saved">Saved</div>
+                <div aria-label="WebAssembly document preview" data-page-ids="a,b">
+                  <a href="#">Download PDF</a>
+                  <article class="display-list-page" data-page-id="a" data-page-rendered="true">
+                    <svg viewBox="0 0 20 20" width="60" height="60">
+                      <defs><clipPath><rect width="4" height="4"/></clipPath></defs>
+                      <g id="destination"><circle cx="5" cy="5" r="1" fill="none"/></g>
+                      <a><rect width="9" height="9" fill="transparent"/></a>
+                    </svg>
+                  </article>
+                  <article class="display-list-page" data-page-id="b" data-page-rendered="true">
+                    <svg viewBox="0 0 20 20" width="60" height="60">
+                      <defs></defs><a><path d="M2 2 H16 V16 Z"/></a>
+                    </svg>
+                  </article>
+                </div>
+                <script src="preview.js"></script>
+            """, encoding="ascii")
+            (build / "preview.js").write_text("""
+                const preview = document.querySelector("[data-page-ids]");
+                fetch("wasi/test.wasm").then(() => preview.dataset.buildRevision = "1");
+                document.querySelector("input").onchange = () => {
+                  const blob = new Blob(["%PDF-", "a".repeat(300), "%%EOF"], { type: "application/pdf" });
+                  preview.querySelector("a").href = URL.createObjectURL(blob);
+                  preview.dataset.buildRevision = "2";
+                };
+            """, encoding="ascii")
+            config = {"viewer": str(viewer), "build": str(build)}
+            assigned = {"folder": str(project), "entry": "main.tex"}
+            fingerprints = set()
+            for css, expected in (("path { visibility: hidden }", 0), ("", 1)):
+                (build / "style.css").write_text(css, encoding="ascii")
+                worker, boot = start_worker(config, None)
+                try:
+                    files = [
+                        [url, hashlib.sha256((build / (url or "index.html")).read_bytes()).hexdigest()]
+                        for url in ("", "preview.js", "style.css")
+                    ]
+                    encoded = json.dumps(files, separators=(",", ":")).encode()
+                    self.assertEqual(boot["viewer_sha256"], hashlib.sha256(encoded).hexdigest())
+                    fingerprints.add(boot["viewer_sha256"])
+                    row = case_metrics(self.first, inspect_project(worker, assigned, CASE_TIMEOUT))
+                    self.assertEqual(row["painted_pages"], expected)
+                    self.assertEqual(row["ok"], bool(expected))
+                    if not expected:
+                        self.assertEqual(row["stage"], "preview")
+                finally:
+                    stop_worker(worker, force=False)
+            self.assertEqual(len(fingerprints), 2)
+
     @unittest.skipUnless(os.environ.get("LATEXD_BROWSER_VIEWER"), "requires a local viewer build")
     def test_local_viewer_imports_owned_fixtures_and_rejects_a_stale_preview(self):
         viewer = Path(os.environ["LATEXD_BROWSER_VIEWER"]).resolve()
@@ -151,6 +221,7 @@ class BrowserSuiteTests(unittest.TestCase):
             worker, boot = start_worker(config, None)
             try:
                 self.assertRegex(boot["sha"], r"^[0-9a-f]{64}$")
+                self.assertRegex(boot["viewer_sha256"], r"^[0-9a-f]{64}$")
                 project = Path(directory)
                 main = project / "main.tex"
                 main.write_bytes((ROOT / "fixtures/components/page-breaks.tex").read_bytes())
@@ -167,6 +238,7 @@ class BrowserSuiteTests(unittest.TestCase):
                 long = case_metrics(self.first, inspect_project(worker, assigned, CASE_TIMEOUT))
                 self.assertTrue(long["ok"])
                 self.assertEqual(long["pages"], 120)
+                self.assertEqual(long["painted_pages"], 3)
                 main.write_text(r"\errmessage{private excerpt}", encoding="ascii")
                 error = case_metrics(self.first, inspect_project(worker, assigned, CASE_TIMEOUT))
                 self.assertFalse(error["ok"] or error["pdf"])
@@ -192,9 +264,12 @@ class WorkerDeadlineTests(unittest.TestCase):
         self.args = SimpleNamespace(
             output=root / "browser.json", baseline=None, expected_sha256=None, tier="full",
             case=[], failed_only=False, case_timeout=0.4, latexd=root, build=None, url=None,
-            strict=True, require_automatic=False, corpus=root,
+            strict=True, require_automatic=False, corpus=root, expected_viewer_sha256=None,
         )
-        self.boot = {"sha": "a" * 64, "browser": "145.0", "viewport": {"width": 10, "height": 10}}
+        self.boot = {
+            "sha": "a" * 64, "viewer_sha256": "c" * 64,
+            "browser": "145.0", "viewport": {"width": 10, "height": 10},
+        }
         source = b"owned test project"
         (root / "raw").mkdir()
         self.manifest = {"cases": []}
@@ -206,7 +281,7 @@ class WorkerDeadlineTests(unittest.TestCase):
             })
 
     def launch(self, first, replacement=None):
-        def start(config, expected_sha):
+        def start(config, expected_sha, expected_viewer_sha):
             if expected_sha is None:
                 boot, action = self.boot, first
             else:
@@ -221,7 +296,7 @@ class WorkerDeadlineTests(unittest.TestCase):
                 "sys.stdin.read()\n"
             )
             with patch("run_browser_suite.WORKER_COMMAND", [sys.executable, "-u", "-c", script]):
-                return start_worker(config, expected_sha)
+                return start_worker(config, expected_sha, expected_viewer_sha)
 
         with (
             patch("run_browser_suite.read_manifest", return_value=self.manifest),
@@ -247,6 +322,8 @@ class WorkerDeadlineTests(unittest.TestCase):
                 self.assertEqual((first["stage"], first["category"]), ("worker", category))
                 self.assertEqual(first["manual"], manual)
                 self.assertTrue(second["ok"])
+                self.assertEqual(report["viewer_sha256"], self.boot["viewer_sha256"])
+                self.assertEqual(first["painted_pages"], 0)
                 self.assertEqual(report["summary"]["passed"], 1)
                 select_projects(self.manifest, "full", [], report, False)
 
@@ -257,6 +334,21 @@ class WorkerDeadlineTests(unittest.TestCase):
         self.assertEqual(report["selected"], 2)
         self.assertEqual(len(report["cases"]), 1)
         self.assertEqual(report["cases"][0]["category"], "worker_exit")
+
+    def test_viewer_digest_checked_at_boot_and_on_restart_with_same_wasi(self):
+        self.args.expected_viewer_sha256 = "d" * 64
+        with self.assertRaisesRegex(ValueError, "viewer SHA-256"):
+            self.launch("sys.exit(2)")
+        self.assertFalse(self.args.output.exists())
+        self.args.expected_viewer_sha256 = None
+        with self.assertRaisesRegex(ValueError, "viewer SHA-256"):
+            self.launch("sys.exit(2)", dict(self.boot, viewer_sha256="d" * 64))
+        report = json.loads(self.args.output.read_text(encoding="utf-8"))
+        self.assertEqual(report["viewer_sha256"], self.boot["viewer_sha256"])
+        self.assertEqual(len(report["cases"]), 1)
+        self.boot["viewer_sha256"] = "invalid"
+        with self.assertRaisesRegex(ValueError, "invalid browser metadata"):
+            self.launch("sys.exit(2)")
 
     def test_invalid_metrics_and_stalled_boot_do_not_fabricate_rows(self):
         self.args.output.write_text("prior report", encoding="utf-8")
