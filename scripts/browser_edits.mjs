@@ -1,0 +1,74 @@
+// Use an exact source span on a rendered word. Neither document text nor
+// the selected path is copied into the metrics returned by the worker.
+async function findWord(slot, entry) {
+  const editor = document.querySelector("textarea");
+  let attempts = 0;
+  for (const node of slot.querySelectorAll("svg a > [data-source-key][data-text-rendering]")) {
+    const key = /^(.*):(\d+):(\d+)$/.exec(node.dataset.sourceKey);
+    const text = node.dataset.textContent ?? node.textContent;
+    if (!key || (key[1] !== entry && !/\.tex$/i.test(key[1])) || !/^[A-Za-z]{4,24}$/.test(text)) continue;
+    if (!node.getBoundingClientRect().width) continue;
+    if (++attempts > 32) break;
+    // Use the viewer's selection because the browser normalizes newlines.
+    node.scrollIntoView({ block: "center", behavior: "instant" });
+    node.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const offset = editor.selectionStart;
+    if (document.activeElement === editor && editor.value[offset - 1] !== "\\"
+        && editor.value.slice(offset, editor.selectionEnd) === text) {
+      return { offset, length: text.length };
+    }
+  }
+}
+
+// Verify the edited word itself, even if other pages changed at the same time.
+function markerVisible(preview, marker) {
+  const clip = preview.getBoundingClientRect();
+  for (const node of preview.querySelectorAll("svg a > [data-text-rendering]")) {
+    if ((node.dataset.textContent ?? node.textContent) !== marker) continue;
+    const box = node.getBoundingClientRect();
+    if (Math.min(box.bottom, clip.bottom, innerHeight) > Math.max(box.top, clip.top, 0)
+        && Math.min(box.right, clip.right, innerWidth) > Math.max(box.left, clip.left, 0)) return true;
+  }
+  return false;
+}
+
+export async function measureEdits(page, preview, entry, count, samples) {
+  const editor = page.locator("textarea");
+  const pages = preview.locator(".display-list-page");
+  const size = await pages.count();
+  let target;
+  // A title page may contain only generated content. Choose the target
+  // before typing and never restart an edit sequence to obtain a sample.
+  for (const index of new Set([0, Math.floor(size / 2), size - 1])) {
+    const slot = pages.nth(index);
+    await slot.evaluate(element => element.scrollIntoView({ block: "center", behavior: "instant" }));
+    await page.waitForFunction(index =>
+      document.querySelectorAll(".display-list-page")[index]?.dataset.pageRendered !== "false", index);
+    target = await slot.evaluate(findWord, entry);
+    if (target) break;
+  }
+  if (!target) return "no_target";
+  await editor.focus();
+  let revision = Number(await preview.getAttribute("data-build-revision"));
+  for (let i = 0; i < count; i++) {
+    const marker = "LatexdProbe" + String.fromCharCode(65 + i);
+    if (await preview.evaluate(markerVisible, marker)) return "ambiguous";
+    await editor.evaluate((node, { offset, length }) => {
+      node.setSelectionRange(offset, offset + length);
+    }, target);
+    await page.keyboard.insertText(marker);
+    target.length = marker.length;
+    await page.waitForFunction(() => !window.latexdPreviewLatency().pending, null, { timeout: 32000 });
+    const trace = await page.evaluate(() => window.latexdPreviewLatency());
+    const sample = trace.samples[i];
+    if (trace.samples.length !== i + 1 || Object.values(trace.excluded).some(Boolean)
+        || sample.mode !== "wasi" || sample.inputs !== 1 || sample.revision <= revision
+        || sample.revision !== Number(await preview.getAttribute("data-build-revision"))) return "excluded";
+    if (!await preview.evaluate(markerVisible, marker)) return "not_visible";
+    const times = [sample.editToSubmitMs, sample.submitToCommitMs,
+      sample.commitToVisibleMs, sample.editToVisibleMs];
+    samples.push([sample.revision, ...times.map(value => Math.round(value * 1000))]);
+    revision = sample.revision;
+  }
+}

@@ -158,12 +158,42 @@ An unexpected exit records `worker/worker_exit`. A page crash records
 `worker/renderer_crash` even when the browser remains connected.
 The failed project stays in the report. Before the next project the runner
 starts a clean worker and verifies the original frontend and WASI digests,
-Chromium version and viewport. Startup failures, changed builds and invalid replies stop the
-run without overwriting the last valid report.
+Chromium version and viewport. Startup failures, changed builds and invalid
+replies stop the run without overwriting the last valid report.
 
 Set `LATEXD_BROWSER_VIEWER=../latexd/web/apps/viewer` when running
 `python3 -m unittest discover -s tests` to exercise the local build with
 the repository's own fixtures, including an intentional compile failure.
+
+### Optional edit-to-visible measurements
+
+`--visible-edits N` adds 1–10 sequential keyboard edits per project after
+the import and PDF checks. By default the runner stops at import. For example,
+
+```bash
+python3 scripts/run_browser_suite.py --tier smoke --visible-edits 2 \
+  --require-automatic --output artifacts/edits.json
+```
+
+The worker looks for a 4–24 letter ASCII word on the first, middle and last
+pages in order, checking at most 32 source links per page. The selected text
+must match the rendered word in the entry file or an included TeX file.
+Each new revision must produce one
+latency sample and show the replacement in the clipped preview before the
+next edit. Missing targets, ambiguous markers, excluded edits, timeouts and
+offscreen results fail the project. No edit is retried to fill the sample.
+An edit run returns a nonzero status on any failure, even with a baseline.
+Use the same edit count for both runs when comparing reports.
+`--case-timeout` includes all edits in the attempt.
+
+Each `samples` row holds the revision followed by four integer durations in
+microseconds, in order from edit to submit, submit to commit, commit to visible
+and edit to visible. The runner checks revision order and allows two
+microseconds of rounding error in the sum. The worker can return a completed
+prefix on an edit failure. `summary.edit_to_visible` includes those samples in
+its nearest-rank `p50_us` and `p95_us` and reports `requested` and `completed`
+counts across recorded projects. The timings reflect browser paint opportunities.
+They exclude initial import and do not measure physical display latency.
 
 ## Component PDF diff
 

@@ -27,9 +27,37 @@ FAILURES = {
     "renewcommand", "newcommand", "failed to read", "unreachable", "missing",
     "timeout", "worker_exit", "renderer_crash", "memory", "stack", "other",
 }
+EDIT_FAILURES = {"no_target", "ambiguous", "excluded", "not_visible", "timeout", "other"}
 
 
-def select_projects(manifest, tier, ids, baseline, failed_only):
+def known_failure(stage, category, edits):
+    if stage == "edit":
+        return edits > 0 and category in EDIT_FAILURES
+    return stage in STAGES and category in FAILURES
+
+
+def check_samples(samples, edits, stage):
+    """Validate bounded numeric evidence, including prefixes of failed runs."""
+    if not isinstance(samples, list) or len(samples) > edits:
+        raise ValueError("invalid visible edit sample count")
+    if stage is None and len(samples) != edits:
+        raise ValueError("missing visible edit samples")
+    if stage not in (None, "edit", "page_error") and samples:
+        raise ValueError("unexpected visible edit samples")
+    previous = 2  # startup and the initial project import precede typing
+    for sample in samples:
+        if (not isinstance(sample, list) or len(sample) != 5
+                or any(type(n) is not int or not 0 <= n < 2**53 for n in sample)):
+            raise ValueError("invalid visible edit sample")
+        revision, submit, commit, paint, total = sample
+        if revision <= previous or not paint or not total or abs(submit + commit + paint - total) > 2:
+            raise ValueError("inconsistent visible edit sample")
+        previous = revision
+
+
+def select_projects(manifest, tier, ids, baseline, failed_only, edits=0):
+    if type(edits) is not int or not 0 <= edits <= 10:
+        raise ValueError("invalid visible edit count")
     projects = select_cases(manifest, tier, set(ids))
     if baseline is None:
         if failed_only:
@@ -38,6 +66,9 @@ def select_projects(manifest, tier, ids, baseline, failed_only):
 
     if not isinstance(baseline, dict) or not isinstance(baseline.get("cases"), list):
         raise ValueError("invalid browser baseline")
+    count = baseline.get("visible_edits", 0)
+    if type(count) is not int or count != edits:
+        raise ValueError("baseline uses a different visible edit count")
     if "selected" in baseline and baseline["selected"] != len(baseline["cases"]):
         raise ValueError("incomplete browser baseline")
     if "manifest_sha256" in baseline and baseline["manifest_sha256"] != manifest_digest(manifest):
@@ -60,8 +91,10 @@ def select_projects(manifest, tier, ids, baseline, failed_only):
         ):
             raise ValueError(f"invalid baseline success for {key}")
         category = row.get("reason", row.get("category"))
-        if not row["ok"] and (category not in FAILURES or row.get("stage") not in STAGES):
+        if not row["ok"] and not known_failure(row.get("stage"), category, edits):
             raise ValueError(f"invalid baseline failure for {key}")
+        if edits or "samples" in row:
+            check_samples(row.get("samples", []), edits, None if row["ok"] else row["stage"])
         previous[key] = dict(row, category=category, legacy="manifest_sha256" not in baseline)
     if failed_only and not ids:
         # A completed targeted rerun can itself be the next retry list.
@@ -77,7 +110,7 @@ def select_projects(manifest, tier, ids, baseline, failed_only):
     return projects, previous
 
 
-def case_metrics(project, result):
+def case_metrics(project, result, edits=0):
     """Allow only fixed labels and measured values out of the browser."""
     if not isinstance(result, dict):
         raise ValueError("invalid browser metrics")
@@ -92,8 +125,12 @@ def case_metrics(project, result):
         row[field] = result[field]
     if row["painted_pages"] > min(3, row["pages"]):
         raise ValueError("invalid painted_pages count")
+    samples = result.get("samples", [])
+    check_samples(samples, edits, result.get("stage"))
+    if edits:
+        row["samples"] = samples
     if result.get("stage") is not None:
-        if result["stage"] not in STAGES or result.get("category") not in FAILURES:
+        if not known_failure(result["stage"], result.get("category"), edits):
             raise ValueError("unknown failure class")
         row.update(ok=False, stage=result["stage"], category=result["category"])
     else:
@@ -104,6 +141,18 @@ def case_metrics(project, result):
             raise ValueError("incomplete browser success")
         row["ok"] = True
     return row
+
+
+def edit_summary(rows, edits):
+    # Include completed edits before a failure. Report both counts so that
+    # incomplete workloads cannot masquerade as full latency measurements.
+    times = sorted(sample[-1] for row in rows for sample in row["samples"])
+    return {
+        "requested": edits * len(rows),
+        "completed": len(times),
+        "p50_us": times[(len(times) * 50 - 1) // 100] if times else None,
+        "p95_us": times[(len(times) * 95 - 1) // 100] if times else None,
+    }
 
 
 def compare(rows, previous):
@@ -283,7 +332,7 @@ def inspect_project(worker, message, timeout):
         }
 
 
-def measure(worker, corpus, project, timeout=CASE_TIMEOUT):
+def measure(worker, corpus, project, timeout=CASE_TIMEOUT, edits=0):
     key = project["arxiv_id"]
     archive = corpus / "raw" / f"{key}{project['version']}.src"
     if not archive.is_file():
@@ -296,8 +345,11 @@ def measure(worker, corpus, project, timeout=CASE_TIMEOUT):
         folder = Path(directory) / "project"
         safe_extract(archive, folder, project["toplevel"], force=False)
         (folder / ".latexd-tests-source-sha256").unlink()
-        result = inspect_project(worker, {"folder": str(folder), "entry": project["toplevel"]}, timeout)
-    return case_metrics(project, result)
+        message = {"folder": str(folder), "entry": project["toplevel"]}
+        if edits:
+            message["edits"] = edits
+        result = inspect_project(worker, message, timeout)
+    return case_metrics(project, result, edits)
 
 
 def run(args):
@@ -307,7 +359,8 @@ def run(args):
         if args.baseline.resolve() == args.output.resolve():
             raise ValueError("choose a separate output to preserve the baseline")
         baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
-    projects, previous = select_projects(manifest, args.tier, args.case, baseline, args.failed_only)
+    edits = args.visible_edits
+    projects, previous = select_projects(manifest, args.tier, args.case, baseline, args.failed_only, edits)
     viewer = args.latexd.resolve() / "web" / "apps" / "viewer"
     build = args.build or viewer / "build"
     config = {
@@ -325,17 +378,21 @@ def run(args):
             "selected": len(projects),
             "cases": [],
         }
+        if edits:
+            report["visible_edits"] = edits
         print(f"Chromium {boot['browser']}, WASI {boot['sha']}, viewer {boot['viewer_sha256']}", flush=True)
         for index, project in enumerate(projects, 1):
             if worker is None:
                 worker, replacement = start_worker(config, boot["sha"], boot["viewer_sha256"])
                 if replacement != boot:
                     raise ValueError("browser configuration changed after restart")
-            row = measure(worker, args.corpus, project, args.case_timeout)
+            row = measure(worker, args.corpus, project, args.case_timeout, edits)
             if row.get("stage") == "worker":
                 worker = None
             report["cases"].append(row)
             summary = compare(report["cases"], previous)
+            if edits:
+                summary["edit_to_visible"] = edit_summary(report["cases"], edits)
             report["summary"] = summary
             temporary = args.output.with_suffix(args.output.suffix + ".tmp")
             temporary.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -349,7 +406,7 @@ def run(args):
     if worker is not None:
         stop_worker(worker, force=False)
     print(json.dumps(summary))
-    return failed(summary, args.strict or baseline is None, args.require_automatic)
+    return failed(summary, args.strict or baseline is None or edits > 0, args.require_automatic)
 
 
 def main():
@@ -361,6 +418,10 @@ def main():
     parser.add_argument(
         "--case-timeout", type=int, default=CASE_TIMEOUT,
         help="Maximum seconds per browser attempt, including context cleanup (default 180)",
+    )
+    parser.add_argument(
+        "--visible-edits", type=int, default=0, choices=range(1, 11), metavar="N",
+        help="Require 1 to 10 sequential visible edits per project after import (default off)",
     )
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--url", help="Published viewer base URL")

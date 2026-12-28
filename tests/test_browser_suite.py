@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from run_browser_suite import (  # noqa: E402
-    CASE_TIMEOUT, DEFAULT_MANIFEST, case_metrics, compare, failed, inspect_project, manifest_digest,
-    measure, read_manifest, run, select_projects, start_worker, stop_worker,
+    CASE_TIMEOUT, DEFAULT_MANIFEST, case_metrics, compare, edit_summary, failed, inspect_project,
+    main, manifest_digest, measure, read_manifest, run, select_projects, start_worker, stop_worker,
 )
 
 
@@ -125,6 +125,62 @@ class BrowserSuiteTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 case_metrics(self.first, dict(result, **change))
 
+    def test_visible_edit_mode_is_opt_in_and_bounded(self):
+        for flags, expected in (([], 0), (["--visible-edits", "1"], 1), (["--visible-edits", "10"], 10)):
+            with patch.object(sys, "argv", ["suite", *flags]), patch("run_browser_suite.run") as execute:
+                main()
+                self.assertEqual(execute.call_args.args[0].visible_edits, expected)
+        for invalid in ("0", "-1", "11", "1.5"):
+            with (
+                patch.object(sys, "argv", ["suite", "--visible-edits", invalid]),
+                patch.object(sys, "stderr"),
+                self.assertRaises(SystemExit) as exit_code,
+            ):
+                main()
+            self.assertEqual(exit_code.exception.code, 2)
+
+    def test_sample_contract_and_privacy(self):
+        first, second = [3, 50, 150, 10, 209], [4, 20, 100, 7, 129]
+        result = dict(success(), samples=[first, second], selected_text="private excerpt")
+        row = case_metrics(self.first, result, edits=2)
+        self.assertEqual(row["samples"], [first, second])
+        self.assertNotIn("private", json.dumps(row))
+        for invalid in (
+            [], [first], [first, second, second], [first, first], [second, first],
+            [first, [4, 1, 2, "private", 4]], [first, [4, True, 2, 3, 6]],
+            [first, [4, 1, 2, 3, 6, 7]], [first, [4, 1, -2, 3, 2]],
+            [first, [4, 1, 2, 0, 3]], [first, [4, 1, 2, 3, 9]],
+            [first, [4, 1, 2, 3, 0]], [first, [2**53, 1, 2, 3, 6]],
+            [first, [4, 1.2, 2, 3, 6]], [first, None], "secret",
+        ):
+            with self.assertRaises(ValueError):
+                case_metrics(self.first, dict(result, samples=invalid), edits=2)
+        with self.assertRaises(ValueError):
+            case_metrics(self.first, result)
+        with self.assertRaises(ValueError):
+            case_metrics(self.first, dict(result, stage="compile", category="other"), edits=2)
+        with self.assertRaises(ValueError):
+            case_metrics(self.first, dict(result, stage="edit", category="private"), edits=2)
+
+    def test_edit_failure_preserves_completed_prefix_and_requires_same_workload(self):
+        single = [3, 7, 8, 5, 20]
+        for category in ("no_target", "ambiguous", "not_visible", "excluded", "timeout", "other"):
+            error = dict(success(), samples=[single], stage="edit", category=category)
+            row = case_metrics(self.first, error, edits=2)
+            self.assertFalse(row["ok"])
+            self.assertEqual(row["samples"], [single])
+            report = {"cases": [row], "visible_edits": 2}
+            selected, _ = select_projects(self.manifest, "full", [], report, True, edits=2)
+            self.assertEqual(selected, [self.first])
+            with self.assertRaisesRegex(ValueError, "different visible edit count"):
+                select_projects(self.manifest, "full", [], report, True)
+            with self.assertRaisesRegex(ValueError, "missing visible edit samples"):
+                report["cases"] = [dict(row, ok=True)]
+                select_projects(self.manifest, "full", [], report, True, edits=2)
+        rows = [row, {"samples": [[3, 1, 2, 7, 10], [4, 8, 7, 15, 30]]}]
+        self.assertEqual(edit_summary(rows, 2), {"requested": 4, "completed": 3, "p50_us": 20, "p95_us": 30})
+        self.assertIsNone(edit_summary([{"samples": []}], 2)["p95_us"])
+
     def test_files_are_reextracted_without_cache_marker_and_hash_mismatch_never_reaches_browser(self):
         source = b"owned test input"
         project = dict(self.first, source_sha256=hashlib.sha256(source).hexdigest(), toplevel="main.tex")
@@ -148,6 +204,51 @@ class BrowserSuiteTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
                     measure(None, corpus, project)
                 send.assert_called_once()
+                self.assertNotIn("edits", send.call_args.args[1])
+                archive.write_bytes(source)
+                send.side_effect = None
+                send.return_value = dict(success(), samples=[[3, 1, 2, 3, 6]])
+                self.assertTrue(measure(None, corpus, project, edits=1)["ok"])
+                self.assertEqual(send.call_args.args[1]["edits"], 1)
+
+    @unittest.skipUnless(os.environ.get("LATEXD_BROWSER_VIEWER"), "requires a local viewer build")
+    def test_owned_visible_edits_reach_two_successive_revisions(self):
+        viewer = Path(os.environ["LATEXD_BROWSER_VIEWER"]).resolve()
+        config = {"viewer": str(viewer), "build": str(viewer / "build")}
+        with tempfile.TemporaryDirectory() as directory:
+            main = Path(directory) / "main.tex"
+            source = "\\documentclass{article}\n\\begin{document}\nUniqueproject sample wording.\n\\end{document}"
+            main.write_text(source, encoding="ascii")
+            worker, _ = start_worker(config, None)
+            try:
+                assigned = {"folder": directory, "entry": "main.tex", "edits": 2}
+                row = case_metrics(self.first, inspect_project(worker, assigned, CASE_TIMEOUT), edits=2)
+                self.assertTrue(row["automatic"] and row["ok"], row)
+                self.assertEqual(len(row["samples"]), 2)
+                self.assertGreater(row["samples"][1][0], row["samples"][0][0])
+                self.assertNotIn("Uniqueproject", json.dumps(row))
+                self.assertEqual(main.read_text(encoding="ascii"), source)
+
+                # No source word on the cover. The next page belongs to an
+                # included file whose raw CRLF byte offsets differ in the UI.
+                child = main.with_name("child.tex")
+                child.write_bytes(b"% intro\r\nUniqueproject sample wording.")
+                main.write_text(
+                    r"\documentclass{article}\begin{document}123\newpage"
+                    r"\input{child}\newpage 456\end{document}", encoding="ascii",
+                )
+                row = case_metrics(self.first, inspect_project(worker, assigned, CASE_TIMEOUT), edits=2)
+                self.assertTrue(row["ok"], row)
+                self.assertEqual(row["pages"], 3)
+                self.assertEqual(len(row["samples"]), 2)
+                self.assertEqual(child.read_bytes(), b"% intro\r\nUniqueproject sample wording.")
+
+                child.write_bytes(b"123")
+                row = case_metrics(self.first, inspect_project(worker, assigned, CASE_TIMEOUT), edits=2)
+                self.assertFalse(row["ok"])
+                self.assertEqual((row["stage"], row["category"], row["samples"]), ("edit", "no_target", []))
+            finally:
+                stop_worker(worker, force=False)
 
     @unittest.skipUnless(os.environ.get("LATEXD_BROWSER_VIEWER"), "requires Chromium")
     def test_hollow_svg_cannot_pass_and_frontend_hash_covers_scripts_and_css(self):
@@ -264,7 +365,7 @@ class WorkerDeadlineTests(unittest.TestCase):
         self.args = SimpleNamespace(
             output=root / "browser.json", baseline=None, expected_sha256=None, tier="full",
             case=[], failed_only=False, case_timeout=0.4, latexd=root, build=None, url=None,
-            strict=True, require_automatic=False, corpus=root, expected_viewer_sha256=None,
+            strict=True, require_automatic=False, corpus=root, expected_viewer_sha256=None, visible_edits=0,
         )
         self.boot = {
             "sha": "a" * 64, "viewer_sha256": "c" * 64,
@@ -326,6 +427,23 @@ class WorkerDeadlineTests(unittest.TestCase):
                 self.assertEqual(first["painted_pages"], 0)
                 self.assertEqual(report["summary"]["passed"], 1)
                 select_projects(self.manifest, "full", [], report, False)
+
+    def test_edit_mode_fails_even_on_unchanged_baseline_failure(self):
+        self.args.visible_edits = 2
+        self.args.strict = False
+        self.manifest["cases"] = self.manifest["cases"][:1]
+        error = dict(success(), stage="edit", category="excluded", samples=[[3, 5, 7, 10, 22]])
+        command = f"print({json.dumps(error)!r})"
+        self.assertTrue(self.launch(command))
+        report = json.loads(self.args.output.read_bytes())
+        self.assertEqual(report["visible_edits"], 2)
+        self.assertEqual(report["summary"]["edit_to_visible"], {
+            "requested": 2, "completed": 1, "p50_us": 22, "p95_us": 22,
+        })
+        self.args.baseline = self.args.output
+        self.args.output = self.args.output.with_name("retry.json")
+        self.assertTrue(self.launch(command))
+        self.assertEqual(json.loads(self.args.output.read_bytes())["summary"]["regressions"], [])
 
     def test_different_replacement_digest_keeps_the_recorded_failure(self):
         with self.assertRaisesRegex(ValueError, "WASI SHA-256"):

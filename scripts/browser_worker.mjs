@@ -7,6 +7,8 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { gunzipSync } from "node:zlib";
 
+import { measureEdits } from "./browser_edits.mjs";
+
 const viewport = { width: 1440, height: 1000 };
 const selector = '[aria-label="WebAssembly document preview"]';
 const cache = new Map();
@@ -168,7 +170,7 @@ function classify(status) {
     .find(reason => message.includes(reason)) ?? "other";
 }
 
-async function inspect(browser, base, { folder, entry }) {
+async function inspect(browser, base, { folder, entry, edits = 0 }) {
   const context = await browser.newContext({ viewport, serviceWorkers: "block", offline: true });
   const result = {
     automatic: false, manual: false, pages: 0, painted_pages: 0, pdf: false, pdf_bytes: 0,
@@ -218,6 +220,12 @@ async function inspect(browser, base, { folder, entry }) {
     result.pdf_bytes = await link.evaluate(pdfSize, previous);
     result.pdf = result.pdf_bytes > 0;
     if (!result.pdf) throw new Error();
+    if (edits && !result.page_errors) {
+      stage = "edit";
+      result.samples = [];
+      const category = await measureEdits(page, preview, entry, edits, result.samples);
+      if (category) return Object.assign(result, { stage, category });
+    }
     stage = "page_error";
     if (result.page_errors) throw new Error();
     return result;
