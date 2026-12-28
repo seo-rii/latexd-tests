@@ -55,13 +55,14 @@ def geometry_metrics(data, pages):
     return {"pages": measured, "max_error_pt": error}
 
 
-def check_samples(samples, edits, stage):
+def check_samples(samples, edits, stage, range_edit=False):
     """Validate bounded numeric evidence, including prefixes of failed runs."""
     if not isinstance(samples, list) or len(samples) > edits:
         raise ValueError("invalid visible edit sample count")
     if stage is None and len(samples) != edits:
         raise ValueError("missing visible edit samples")
-    if stage not in (None, "edit", "page_error") and samples:
+    range_failure = range_edit and stage in ("included_pdf", "page_geometry")
+    if stage not in (None, "edit", "page_error") and samples and not range_failure:
         raise ValueError("unexpected visible edit samples")
     previous = 2  # startup and the initial project import precede typing
     for sample in samples:
@@ -121,7 +122,19 @@ def select_projects(manifest, tier, ids, baseline, failed_only, edits=0):
                 raise ValueError("invalid standalone range edit")
             check_samples(row["range_samples"], 1, None if row["ok"] else row["stage"])
         if edits or "samples" in row:
-            check_samples(row.get("samples", []), edits, None if row["ok"] else row["stage"])
+            samples = row.get("samples", [])
+            ranges = row.get("edit_kind") == "pdf_range"
+            check_samples(samples, edits, None if row["ok"] else row["stage"], ranges)
+            if ranges and edits > 1 and samples:
+                records = row.get("range_edits")
+                if not isinstance(records, list) or len(records) < len(samples) or len(records) > edits:
+                    raise ValueError("incomplete range edit baseline")
+                for i, (record, sample) in enumerate(zip(records, samples)):
+                    if (not isinstance(record, dict) or record.get("revision") != sample[0]
+                            or record.get("pages") != row["pages"] - 1 + i % 2):
+                        raise ValueError("invalid range edit baseline")
+                    if baseline.get("verify_page_geometry"):
+                        geometry_metrics(record.get("page_geometry"), record["pages"])
         previous[key] = dict(row, category=category, legacy="manifest_sha256" not in baseline)
     if failed_only and not ids:
         # A completed targeted rerun can itself be the next retry list.
@@ -153,7 +166,7 @@ def case_metrics(project, result, edits=0):
     if row["painted_pages"] > min(3, row["pages"]):
         raise ValueError("invalid painted_pages count")
     samples = result.get("samples", [])
-    check_samples(samples, edits, result.get("stage"))
+    check_samples(samples, edits, result.get("stage"), bool(wrapper_pages(project)))
     if edits:
         row["samples"] = samples
     if result.get("stage") is not None:
@@ -379,15 +392,15 @@ def measure(worker, corpus, project, timeout=CASE_TIMEOUT, edits=0,
         if verify_page_geometry:
             message["verifyPageGeometry"] = True
         included = wrapper_pages(project)
-        proof = included and (verify_included_pdf or edits == 1)
+        proof = included and (verify_included_pdf or edits > 0)
         if included:
             message["includedPages"] = included
             if proof:
                 message["proof"] = directory
-                (Path(directory) / "edited").mkdir()
         result = inspect_project(worker, message, timeout)
-        row = case_metrics(project, result, 1 if proof else edits)
-        if included and row["ok"]:
+        attempts = max(edits, 1) if proof else edits
+        row = case_metrics(project, result, attempts)
+        if included and (row["ok"] or row.get("samples")):
             if row["pages"] != included:
                 row.update(ok=False, stage="included_pdf", category="page_count")
             elif type(result.get("included_images")) is not int or result["included_images"] != included:
@@ -396,50 +409,72 @@ def measure(worker, corpus, project, timeout=CASE_TIMEOUT, edits=0,
                 row["included_images"] = result["included_images"]
         if proof:
             row["edit_kind"] = "pdf_range"
-            if row["ok"]:
-                check_wrapper(row, result, folder, Path(directory), included)
-            if not row["ok"]:
+            if "included_images" in row:
+                check_wrapper(row, result, folder, Path(directory), included, attempts, verify_page_geometry)
+            else:
                 row["samples"] = []
             if not edits:
                 row["range_samples"] = row.pop("samples")
         if verify_page_geometry and row["ok"]:
             row["page_geometry"] = geometry_metrics(result.get("page_geometry"), row["pages"])
-            if proof:
-                row["edited_page_geometry"] = geometry_metrics(
-                    result.get("edited_page_geometry"), row["edited_pages"]
-                )
     return row
 
 
-def check_wrapper(row, result, folder, directory, included):
-    pages, size = result.get("edited_pages"), result.get("edited_pdf_bytes")
-    if type(pages) is not int or pages != included - 1 or type(size) is not int or size <= 256:
+def check_wrapper(row, result, folder, directory, included, attempts=1, verify_page_geometry=False):
+    # Keep a completed prefix only after both outputs have passed the oracle.
+    samples, row["samples"] = row["samples"], []
+    edits = result.get("range_edits")
+    if not isinstance(edits, list) or len(edits) != len(samples):
         raise ValueError("incomplete PDF range edit")
-    diagnostics = result.get("edited_diagnostics")
-    if type(diagnostics) is not int or diagnostics < 0:
-        raise ValueError("invalid edited diagnostics count")
-    row["edited_diagnostics"] = diagnostics
-    if row["diagnostics"] or diagnostics:
+    if row["diagnostics"]:
         row.update(ok=False, stage="included_pdf", category="diagnostics")
         return
-    if type(result.get("edited_images")) is not int or result["edited_images"] != pages:
-        row.update(ok=False, stage="included_pdf", category="image")
-        return
-    row.update(edited_pages=pages, edited_pdf_bytes=size, edited_images=result["edited_images"])
+    records, sizes = [], [row["pdf_bytes"]]
+    for i, (edit, sample) in enumerate(zip(edits, samples)):
+        if not isinstance(edit, dict):
+            raise ValueError("invalid PDF range edit")
+        record = {"revision": sample[0]}
+        for key in ("pages", "images", "diagnostics", "pdf_bytes"):
+            if type(edit.get(key)) is not int or edit[key] < 0:
+                raise ValueError("invalid PDF range metric")
+            record[key] = edit[key]
+        if record["pages"] != included - 1 + i % 2 or record["pdf_bytes"] <= 256:
+            raise ValueError("incomplete PDF range edit")
+        if verify_page_geometry:
+            record["page_geometry"] = geometry_metrics(edit.get("page_geometry"), record["pages"])
+        records.append(record)
+        sizes.append(record["pdf_bytes"])
+    if attempts > 1:
+        row["range_edits"] = []
     try:
-        scores = verify_wrapper(folder, directory, included, row["pdf_bytes"], size)
+        scores = verify_wrapper(folder, directory, included, sizes)
+        for step, checks in zip(range(len(sizes)), scores, strict=True):
+            if not step:
+                row["included_pdf"] = checks
+            else:
+                record = records[step - 1]
+                if record["diagnostics"] or record["images"] != record["pages"]:
+                    category = "diagnostics" if record["diagnostics"] else "image"
+                    row.update(ok=False, stage="included_pdf", category=category)
+                    return
+                if attempts == 1:
+                    # Keep the original one-edit report schema.
+                    row.update({"edited_" + k: v for k, v in record.items() if k != "revision"})
+                    row["included_pdf"].update({"edited_" + k: v for k, v in checks.items()})
+                else:
+                    row["range_edits"].append({**record, **checks})
+            for lane, pages in checks.items():
+                if not all(page["ok"] for page in pages):
+                    row.update(ok=False, stage="included_pdf", category=("edited_" if step else "") + lane)
+                    return
+            if step:
+                row["samples"].append(samples[step - 1])
     except (OSError, ValueError, subprocess.SubprocessError):
         row.update(ok=False, stage="included_pdf", category="raster")
-        return
-    row["included_pdf"] = scores
-    for lane, pages in scores.items():
-        if not all(page["ok"] for page in pages):
-            row.update(ok=False, stage="included_pdf", category=lane)
-            break
 
 
 def run(args):
-    if args.verify_page_geometry:
+    if args.verify_page_geometry or args.verify_included_pdf or args.visible_edits:
         # The parent also owns Chromium's staging directory. A forced worker
         # exit can bypass both Download.delete() and context.close().
         with tempfile.TemporaryDirectory() as downloads:
@@ -458,8 +493,6 @@ def run_projects(args, downloads=None):
     projects, previous = select_projects(manifest, args.tier, args.case, baseline, args.failed_only, edits)
     if args.verify_included_pdf and not any(wrapper_pages(project) for project in projects):
         raise ValueError("--verify-included-pdf requires the pinned full-tier PDF wrapper")
-    if args.verify_included_pdf and edits > 1:
-        raise ValueError("--verify-included-pdf exercises one range edit")
     viewer = args.latexd.resolve() / "web" / "apps" / "viewer"
     build = args.build or viewer / "build"
     config = {
@@ -547,7 +580,7 @@ def main():
     )
     parser.add_argument(
         "--verify-included-pdf", action="store_true",
-        help="Check wrapper preview and PDF against source with Poppler before and after a range edit",
+        help="Check wrapper preview and PDF against source before and after each range edit (default one)",
     )
     parser.add_argument(
         "--verify-page-geometry", action="store_true",

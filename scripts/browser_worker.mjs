@@ -238,27 +238,38 @@ async function inspect(browser, base, { folder, entry, edits = 0, includedPages,
       result.page_geometry = sizes;
     }
     if (proof && !result.page_errors) {
-      stage = "included_pdf";
-      const original = await link.getAttribute("href");
-      const sample = await editIncludedPdf(page, preview);
-      if (typeof sample === "string") return Object.assign(result, { stage, category: sample });
-      result.edited_pages = await preview.evaluate(countPages);
-      result.edited_diagnostics = await preview.locator(".browser-diagnostics p").count();
-      result.edited_pdf_bytes = await link.evaluate(pdfSize, original);
-      if (!result.edited_pdf_bytes) return Object.assign(result, { stage, category: "edited_export" });
-      const category = await checkIncludedPdf(
-        page, preview, link, includedPages - 1, path.join(proof, "edited"), result, "edited_images"
-      );
-      if (category) return Object.assign(result, { stage, category });
-      if (verifyPageGeometry) {
-        stage = "page_geometry";
-        const sizes = await checkPageGeometry(
-          page, preview, link, result.edited_pages, result.edited_pdf_bytes, path.join(proof, "edited")
-        );
-        if (typeof sizes === "string") return Object.assign(result, { stage, category: sizes });
-        result.edited_page_geometry = sizes;
+      result.samples = [];
+      result.range_edits = [];
+      for (let i = 0; i < (edits || 1); i++) {
+        stage = "included_pdf";
+        const original = await link.getAttribute("href");
+        const sample = await editIncludedPdf(page, preview, i);
+        if (typeof sample === "string") return Object.assign(result, { stage, category: sample });
+        const edit = {
+          pages: await preview.evaluate(countPages),
+          diagnostics: await preview.locator(".browser-diagnostics p").count(),
+          pdf_bytes: await link.evaluate(pdfSize, original),
+        };
+        if (edit.diagnostics) return Object.assign(result, { stage, category: "diagnostics" });
+        if (!edit.pdf_bytes) return Object.assign(result, { stage, category: "edited_export" });
+        const directory = path.join(proof, "edit-" + (i + 1));
+        const expected = includedPages - 1 + i % 2;
+        if (edit.pages !== expected) return Object.assign(result, { stage, category: "page_count" });
+        const category = await checkIncludedPdf(page, preview, link, expected, directory, edit, "images");
+        if (category) return Object.assign(result, { stage, category });
+        if (verifyPageGeometry) {
+          stage = "page_geometry";
+          const sizes = await checkPageGeometry(page, preview, link, edit.pages, edit.pdf_bytes, directory);
+          if (typeof sizes === "string") return Object.assign(result, { stage, category: sizes });
+          edit.page_geometry = sizes;
+        }
+        if (result.page_errors) break;
+        if (sample[0] !== Number(await preview.getAttribute("data-build-revision"))) {
+          return Object.assign(result, { stage: "included_pdf", category: "range_excluded" });
+        }
+        result.range_edits.push(edit);
+        result.samples.push(sample);
       }
-      result.samples = [sample];
     } else if (edits && !result.page_errors) {
       stage = "edit";
       result.samples = [];

@@ -187,8 +187,8 @@ even with a baseline.
 `summary.page_geometry` counts successful imports and their pages and
 records the largest difference in points. The downloads are temporary.
 This check precedes timed edits. With the PDF wrapper check below, it
-also verifies the edited download and reports that revision separately
-in `edited_page_geometry`.
+also verifies each edited download. The one-edit report uses
+`edited_page_geometry`. Longer runs record `page_geometry` for each edit.
 
 ### Verify the PDF wrapper
 
@@ -210,19 +210,35 @@ The worker captures every SVG at one CSS pixel per PDF point and clicks
 with `pages={3,3-last}`. This changes the second visible sheet from page 2
 to a new occurrence of page 3. The viewer must record a fresh revision
 and a visible edit sample. The worker repeats the captures and download
-for all 14 sheets in the new sequence. Both builds must have zero compiler,
-asset and page-renderer diagnostics.
+for all 14 sheets in the new sequence.
+
+For a longer trial add `--visible-edits N` (1–10). The second edit changes
+the selection to `pages={2,2-last}`, producing 15 sheets with a new second
+occurrence of page 2. Later edits alternate these two ranges. Each edit
+must change the second visible sheet, advance the revision and publish
+a fresh download. Every build must have zero compiler, asset and page-renderer
+diagnostics. To verify all ten revisions and their physical page sizes, run
+
+```bash
+python3 scripts/run_browser_suite.py --tier full --case 1412.6980 \
+  --visible-edits 10 --verify-page-geometry --case-timeout 300 \
+  --require-automatic --output artifacts/wrapper-edits.json
+```
 
 The reference is the single PDF inside the SHA-256-verified source archive.
-Poppler checks page counts and renders the reference and both downloads
+Poppler checks page counts and renders the reference and each download
 at 72 dpi. The runner maps centered Letter content on Letter or A4 sheets
 to a common grid of four-point cells. It compares ink below grayscale 240
 in each screenshot and downloaded page against every source page.
 The intended source page must have cosine similarity at least 0.80,
 beat every other page by at least 0.03 and have an area-adjusted ink ratio
 between 0.60 and 1.40. Blank, missing and reordered sheets fail.
-The report records four lists of page numbers, scores and verdicts under
-`included_pdf`. All screenshots, rasters and downloads are temporary.
+For one edit the report keeps four lists of page numbers, scores and
+verdicts under `included_pdf`. For longer trials `included_pdf` contains
+the initial preview and export scores, and `range_edits` lists each
+revision with its own scores and counts. Only the consecutive edits that
+pass both comparisons count toward the completed samples. All screenshots,
+rasters and downloads are temporary.
 The check returns nonzero on any failure even with a baseline.
 
 ### Optional edit-to-visible measurements
@@ -235,12 +251,11 @@ python3 scripts/run_browser_suite.py --tier smoke --visible-edits 2 \
   --require-automatic --output artifacts/edits.json
 ```
 
-For `1412.6980v9`, `--visible-edits 1` runs the same Poppler check and
-range edit described above, once even if both flags are set. Its row has
-`edit_kind: pdf_range`. The report also splits latency by `word` and
-`pdf_range` in `summary.edit_to_visible_by_kind`. The standalone
-`--verify-included-pdf` check records `range_samples` and accepts at most
-one edit. Runs requesting more than one edit use the word workload.
+For `1412.6980v9`, `--visible-edits N` runs the Poppler checks and N
+range edits described above. Its row has `edit_kind: pdf_range`. The report
+splits latency by `word` and `pdf_range` in `summary.edit_to_visible_by_kind`.
+The standalone `--verify-included-pdf` check performs one edit and records
+`range_samples`. Combining both flags adds no extra edit.
 
 For the word workload the worker looks for a 4–24 letter ASCII word on the first,
 middle and last pages in order. If these have no eligible text, it checks
@@ -264,6 +279,34 @@ prefix on an edit failure. `summary.edit_to_visible` includes those samples in
 its nearest-rank `p50_us` and `p95_us` and reports `requested` and `completed`
 counts across recorded projects. The timings reflect browser paint opportunities.
 They exclude initial import and do not measure physical display latency.
+
+### Deployment verification on latexd dec2ef20
+
+The [deployed viewer](https://github.com/seo-rii/latexd/commit/dec2ef20b7a72c4f8c32353af7a084432b1da752)
+automatically selected the entry and produced a new PDF on all 100 projects.
+A separate Chromium run checked all 4,108 initial page sizes against the
+SVG view boxes and the downloaded PDFs. The largest deviation was 0.000015 pt.
+This measures agreement between two outputs of latexd. The original paper
+page counts matched 10 of the 100 browser builds.
+
+On `1412.6980v9` the initial project displayed 15 sheets. Ten consecutive
+keyboard edits then alternated between 14 and 15 sheets. All 160 preview
+captures and all 160 exported pages matched the requested source pages
+under the thresholds above. No compiler, asset or page diagnostics appeared.
+The PDF-only range edits took 545.9 ms at p50 and 669.2 ms at p95 on this
+Chromium 145 run. This small sample is specific to the machine and workload.
+
+With the full source corpus available locally, repeat the range trial against
+these exact deployed assets using
+
+```bash
+python3 scripts/run_browser_suite.py --tier full --case 1412.6980 \
+  --verify-included-pdf --verify-page-geometry --visible-edits 10 \
+  --strict --require-automatic --case-timeout 300 --url https://seorii.page/latexd/ \
+  --expected-sha256 774d6fb8b6b03438bfdd5ac839f2d5bb65a75542ecb4ead420636bbc5234423e \
+  --expected-viewer-sha256 c9ebf7c82ef1f846997e4d5b0a996035cbb78d8e85a177e28005c1048d49677a \
+  --output artifacts/wrapper-edits.json
+```
 
 ### Full browser measurements on latexd 848998f8
 

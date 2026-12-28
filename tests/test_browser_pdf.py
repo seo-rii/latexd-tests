@@ -18,7 +18,7 @@ from browser_pdf import ink_grid, page_scores, pdf_rasters, wrapper_pages  # noq
 from pdf_diff import GrayscaleRaster  # noqa: E402
 from run_browser_suite import (  # noqa: E402
     CASE_TIMEOUT, DEFAULT_MANIFEST, case_metrics, check_wrapper, inspect_project, main,
-    measure, read_manifest, start_worker, stop_worker,
+    measure, read_manifest, select_projects, start_worker, stop_worker,
 )
 
 
@@ -104,50 +104,104 @@ class IncludedPdfTests(unittest.TestCase):
             send.return_value = reply
             with self.assertRaisesRegex(ValueError, "missing visible edit"):
                 measure(None, self.root, project, edits=1)
-            send.return_value = dict(
-                reply, samples=[[3, 1, 2, 3, 6]], edited_pages=14, edited_pdf_bytes=900,
-                edited_images=14, edited_diagnostics=0, text="private excerpt",
-            )
-            for field in ("diagnostics", "edited_diagnostics"):
-                send.return_value[field] = 1
-                failed = measure(None, self.root, project, edits=1)
-                self.assertEqual((failed["category"], failed["samples"]), ("diagnostics", []))
-                send.return_value[field] = 0
+            edit = dict(pages=14, pdf_bytes=900, images=14, diagnostics=0, path="private")
+            send.return_value = dict(reply, samples=[[3, 1, 2, 3, 6]], range_edits=[edit], text="private excerpt")
             with patch("run_browser_suite.verify_wrapper", side_effect=ValueError("private path")):
                 failed = measure(None, self.root, project, edits=1)
                 self.assertEqual((failed["category"], failed["samples"]), ("raster", []))
                 self.assertNotIn("private", json.dumps(failed))
-            scores = {
-                kind: [{"ok": True} for _ in range(14 if kind.startswith("edited_") else 15)]
-                for kind in ("preview", "export", "edited_preview", "edited_export")
-            }
+            scores = [
+                {kind: [{"ok": True} for _ in range(pages)] for kind in ("preview", "export")}
+                for pages in (15, 14)
+            ]
             with patch("run_browser_suite.verify_wrapper", return_value=scores):
-                scores["edited_export"][-1]["ok"] = False
+                for item in (send.return_value, edit):
+                    item["diagnostics"] = 1
+                    failed = measure(None, self.root, project, edits=1)
+                    self.assertEqual((failed["category"], failed["samples"]), ("diagnostics", []))
+                    item["diagnostics"] = 0
+                scores[1]["export"][-1]["ok"] = False
                 failed = measure(None, self.root, project, verify_included_pdf=True)
                 self.assertEqual((failed["category"], failed["range_samples"]), ("edited_export", []))
-                scores["edited_export"][-1]["ok"] = True
+                scores[1]["export"][-1]["ok"] = True
                 for edits, field in [(0, "range_samples"), (1, "samples")]:
                     row = measure(None, self.root, project, edits=edits, verify_included_pdf=not edits)
                     self.assertTrue(row["ok"])
                     self.assertEqual(row["edit_kind"], "pdf_range")
+                    self.assertEqual(row["edited_pages"], 14)
+                    self.assertEqual(row["edited_images"], 14)
+                    self.assertEqual(row["edited_pdf_bytes"], 900)
+                    self.assertEqual(row["edited_diagnostics"], 0)
+                    self.assertNotIn("range_edits", row)
                     self.assertEqual(row[field], [[3, 1, 2, 3, 6]])
                     self.assertNotIn("private", json.dumps(row))
             request = send.call_args.args[1]
             self.assertEqual(Path(request["folder"]).parent, Path(request["proof"]))
             self.assertFalse(Path(request["proof"]).exists())
 
-    def test_proof_requires_the_wrapper_and_enforces_one_range_edit(self):
-        for flags in [
-            ["--tier", "full", "--case", "1703.03400"],
-            ["--tier", "full", "--case", "1412.6980", "--visible-edits", "2"],
-        ]:
-            with (
-                patch.object(sys, "argv", ["suite", "--verify-included-pdf", *flags]),
-                patch.object(sys, "stderr"),
-                self.assertRaises(SystemExit) as error,
-            ):
-                main()
-            self.assertEqual(error.exception.code, 2)
+    def test_multiple_ranges_require_every_revision_and_keep_only_verified_samples(self):
+        data = b"owned input"
+        project = dict(self.wrapper, source_sha256=hashlib.sha256(data).hexdigest())
+        archive = self.root / "raw" / "1412.6980v9.src"
+        archive.parent.mkdir()
+        archive.write_bytes(data)
+        samples = [[i + 3, 1, 2, 3, 6] for i in range(10)]
+        counts = [14, 15] * 5
+        edits = [
+            dict(pages=p, images=p, diagnostics=0, pdf_bytes=900, path="private",
+                 page_geometry={"pages": p, "max_error_pt": 0})
+            for p in counts
+        ]
+        scores = [
+            {kind: [{"ok": True} for _ in range(p)] for kind in ("preview", "export")}
+            for p in [15, *counts]
+        ]
+        reply = dict(
+            automatic=True, manual=False, pages=15, pdf=True, pdf_bytes=1000,
+            painted_pages=3, page_errors=0, diagnostics=0, elapsed_ms=20, included_images=15,
+            page_geometry={"pages": 15, "max_error_pt": 0}, range_edits=edits, samples=samples,
+        )
+        manifest = read_manifest(DEFAULT_MANIFEST)
+        report = {"visible_edits": 10, "verify_page_geometry": True}
+        with (
+            patch("run_browser_suite.exchange", return_value=reply) as send,
+            patch("run_browser_suite.verify_wrapper", return_value=scores) as verify,
+        ):
+            row = measure(None, self.root, project, edits=10, verify_page_geometry=True)
+            self.assertTrue(row["ok"])
+            self.assertEqual(send.call_args.args[1]["edits"], 10)
+            self.assertEqual(row["samples"], samples)
+            self.assertNotIn("private", json.dumps(row))
+            self.assertEqual([r["pages"] for r in row["range_edits"]], counts)
+            report["cases"] = [row]
+            select_projects(manifest, "full", ["1412.6980"], report, False, edits=10)
+            row["range_edits"][4]["revision"] += 1
+            with self.assertRaisesRegex(ValueError, "range edit baseline"):
+                select_projects(manifest, "full", ["1412.6980"], report, False, edits=10)
+
+            edits[4]["page_geometry"]["max_error_pt"] = 0.1
+            with self.assertRaisesRegex(ValueError, "page geometry"):
+                measure(None, self.root, project, edits=10, verify_page_geometry=True)
+            edits[4]["page_geometry"]["max_error_pt"] = 0
+            scores[3]["preview"][-1]["ok"] = False
+            failed = measure(None, self.root, project, edits=10, verify_included_pdf=True)
+            self.assertEqual((failed["category"], failed["samples"]), ("edited_preview", samples[:2]))
+            scores[3]["preview"][-1]["ok"] = True
+
+            send.return_value = dict(reply, stage="included_pdf", category="range_excluded",
+                                     samples=samples[:2], range_edits=edits[:2])
+            verify.return_value = scores[:3]
+            failed = measure(None, self.root, project, edits=10, verify_page_geometry=True)
+            self.assertEqual((failed["category"], failed["samples"]), ("range_excluded", samples[:2]))
+            report["cases"] = [failed]
+            selected, _ = select_projects(manifest, "full", [], report, True, edits=10)
+            self.assertEqual(selected, [self.wrapper])
+
+    def test_proof_requires_the_wrapper(self):
+        flags = ["suite", "--verify-included-pdf", "--tier", "full", "--case", "1703.03400"]
+        with patch.object(sys, "argv", flags), patch.object(sys, "stderr"), self.assertRaises(SystemExit) as error:
+            main()
+        self.assertEqual(error.exception.code, 2)
 
     @unittest.skipUnless(POPPLER, "requires Poppler")
     def test_downloaded_page_count_is_measured_independently(self):
@@ -162,7 +216,6 @@ class IncludedPdfTests(unittest.TestCase):
         viewer = Path(VIEWER).resolve()
         project = self.root / "project"
         project.mkdir()
-        (self.root / "edited").mkdir()
         (project / "panels.pdf").write_bytes(panel_pdf())
         source = (
             r"\documentclass[a4paper]{article}\usepackage{pdfpages}\begin{document}"
@@ -171,24 +224,34 @@ class IncludedPdfTests(unittest.TestCase):
         (project / "main.tex").write_text(source, encoding="ascii")
         worker, _ = start_worker({"viewer": str(viewer), "build": str(viewer / "build")}, None)
         try:
-            message = dict(
-                folder=str(project), entry="main.tex", includedPages=3, proof=str(self.root),
-                verifyPageGeometry=True,
-            )
-            result = inspect_project(worker, message, CASE_TIMEOUT)
-            row = case_metrics(self.wrapper, result, edits=1)
-            self.assertTrue(row["automatic"] and row["ok"], row)
-            self.assertEqual(result["included_images"], 3)
-            self.assertEqual(result["page_geometry"]["pages"], 3)
-            self.assertEqual(result["edited_page_geometry"]["pages"], 2)
-            self.assertEqual(row["samples"][0][0], 3)
-            check_wrapper(row, result, project, self.root, 3)
-            self.assertTrue(row["ok"], row)
-            self.assertEqual(row["edited_images"], 2)
-            for kind, scores in row["included_pdf"].items():
-                expected = [3, 3] if kind.startswith("edited_") else [1, 2, 3]
-                self.assertEqual([page["source_page"] for page in scores], expected)
-            self.assertNotIn("panels", json.dumps(row))
+            for attempts in (1, 3):
+                directory = self.root / f"proof-{attempts}"
+                message = dict(
+                    folder=str(project), entry="main.tex", includedPages=3, proof=str(directory),
+                    verifyPageGeometry=True, edits=attempts,
+                )
+                result = inspect_project(worker, message, CASE_TIMEOUT)
+                row = case_metrics(self.wrapper, result, edits=attempts)
+                self.assertTrue(row["automatic"] and row["ok"], row)
+                self.assertEqual(result["included_images"], 3)
+                self.assertEqual(result["page_geometry"]["pages"], 3)
+                check_wrapper(row, result, project, directory, 3, attempts, verify_page_geometry=True)
+                self.assertTrue(row["ok"], row)
+                self.assertEqual([sample[0] for sample in row["samples"]], list(range(3, 3 + attempts)))
+                for kind, scores in row["included_pdf"].items():
+                    expected = [3, 3] if kind.startswith("edited_") else [1, 2, 3]
+                    self.assertEqual([page["source_page"] for page in scores], expected)
+                if attempts == 1:
+                    self.assertEqual(row["edited_page_geometry"]["pages"], 2)
+                    self.assertEqual(row["edited_images"], 2)
+                else:
+                    for i, record in enumerate(row["range_edits"]):
+                        expected = [2, 2, 3] if i % 2 else [3, 3]
+                        self.assertEqual(record["page_geometry"]["pages"], len(expected))
+                        self.assertEqual(record["revision"], 3 + i)
+                        for kind in ("preview", "export"):
+                            self.assertEqual([page["source_page"] for page in record[kind]], expected)
+                self.assertNotIn("panels", json.dumps(row))
             self.assertEqual((project / "main.tex").read_text(encoding="ascii"), source)
         finally:
             stop_worker(worker, force=False)

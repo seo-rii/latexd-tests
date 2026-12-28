@@ -88,19 +88,23 @@ def page_scores(references, pages, order):
     return scores
 
 
-def verify_wrapper(project_dir, directory, count, pdf_bytes, edited_pdf_bytes):
+def verify_wrapper(project_dir, directory, count, sizes):
+    """Verify the import and each range edit in order against the same source."""
     (source,) = project_dir.rglob("*.pdf")
     refs = [ink_grid(r) for r in pdf_rasters(source, directory, "reference", count)]
-    scores = {}
-    for folder, size, prefix, order in (
-        (directory, pdf_bytes, "", range(1, count + 1)),
-        (directory / "edited", edited_pdf_bytes, "edited_", [3, *range(3, count + 1)]),
-    ):
+    for step, size in enumerate(sizes):
+        folder = directory
+        order = range(1, count + 1)
+        if step:
+            folder = directory / f"edit-{step}"
+            first = 3 if step % 2 else 2
+            order = [first, *range(first, count + 1)]
         download = folder / "download.pdf"
         if download.stat().st_size != size:
             raise ValueError("download size changed")
         preview = (read_pgm(folder / f"preview-{i}.pgm") for i in range(1, len(order) + 1))
         exported = pdf_rasters(download, folder, "export", len(order))
-        scores[prefix + "preview"] = page_scores(refs, preview, order)
-        scores[prefix + "export"] = page_scores(refs, exported, order)
-    return scores
+        yield {
+            "preview": page_scores(refs, preview, order),
+            "export": page_scores(refs, exported, order),
+        }

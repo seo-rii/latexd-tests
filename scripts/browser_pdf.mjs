@@ -1,6 +1,6 @@
 // A wrapper page can have a valid SVG, page number and fallback diagnostics
 // without the PDF content. Check every included image even in import mode.
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { editSample } from "./browser_edits.mjs";
@@ -87,10 +87,16 @@ export async function checkIncludedPdf(page, preview, link, count, proof, result
   const decoder = proof && await page.context().newPage();
   try {
     if (proof) {
+      await mkdir(proof, { recursive: true });
       // Make room for a complete sheet at one CSS pixel per PDF point.
       await page.setViewportSize({ width: 1440, height: 1400 });
       const [download] = await Promise.all([page.waitForEvent("download"), link.click()]);
-      await download.saveAs(path.join(proof, "download.pdf"));
+      try {
+        if (download.url() !== await link.getAttribute("href")) return "export";
+        await download.saveAs(path.join(proof, "download.pdf"));
+      } finally {
+        await download.delete();
+      }
       // A pointer over an image activates the source highlight (opacity and shadow).
       await page.mouse.move(0, 0);
     }
@@ -138,28 +144,33 @@ export async function checkIncludedPdf(page, preview, link, count, proof, result
   }
 }
 
-// Dropping the first page alone would just move existing page IDs. Select a
-// new occurrence of page 3 so the second visible sheet genuinely changes.
-export async function editIncludedPdf(page, preview) {
+// Dropping a page alone just moves existing page IDs. Alternating the
+// duplicated sheet changes the second visible occurrence on every edit.
+function selection(index) {
+  return index % 2 ? "{2,2-last}" : "{3,3-last}";
+}
+
+export async function editIncludedPdf(page, preview, index) {
   const editor = page.locator("textarea");
   const second = preview.locator(".display-list-page").nth(1).locator(":scope > svg");
   await second.evaluate(svg => svg.scrollIntoView({ block: "center", behavior: "instant" }));
   await second.locator("image[href]").waitFor({ state: "visible", timeout: 10000 });
   await editor.focus();
-  if (!await editor.evaluate(node => {
-    const matches = [...node.value.matchAll(/\\includepdf\s*\[\s*pages\s*=\s*1-last\s*\]/g)];
-    if (matches.length !== 1) return false;
-    const index = matches[0].index + matches[0][0].indexOf("1-last");
-    node.setSelectionRange(index, index + 6);
-    return node.value.slice(node.selectionStart, node.selectionEnd) === "1-last";
-  })) return "range_target";
+  const expected = index ? selection(index - 1) : "1-last";
+  if (!await editor.evaluate((node, expected) => {
+    const matches = [...node.value.matchAll(/\\includepdf\s*\[\s*pages\s*=\s*([^\s\]]+)\s*\]/g)];
+    if (matches.length !== 1 || matches[0][1] !== expected) return false;
+    const start = matches[0].index + matches[0][0].indexOf(expected);
+    node.setSelectionRange(start, start + expected.length);
+    return node.value.slice(node.selectionStart, node.selectionEnd) === expected;
+  }, expected)) return "range_target";
   const previous = (await preview.getAttribute("data-page-ids")).split(",");
   const revision = Number(await preview.getAttribute("data-build-revision"));
-  await page.keyboard.insertText("{3,3-last}");
-  const sample = await editSample(page, preview, revision, 0);
+  await page.keyboard.insertText(selection(index));
+  const sample = await editSample(page, preview, revision, index);
   if (!sample) return "range_excluded";
   const current = (await preview.getAttribute("data-page-ids")).split(",");
-  if (current.length !== previous.length - 1 || previous.includes(current[1]) ||
+  if (current.length !== previous.length + (index % 2 ? 1 : -1) || previous.includes(current[1]) ||
       !await second.evaluate(checkImage)) return "range_visibility";
   return sample;
 }
