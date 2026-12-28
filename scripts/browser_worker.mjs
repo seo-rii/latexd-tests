@@ -1,0 +1,196 @@
+// One Chromium instance per run. Each project gets a new offline context.
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { createInterface } from "node:readline";
+import { gunzipSync } from "node:zlib";
+
+const viewport = { width: 1440, height: 1000 };
+const selector = '[aria-label="WebAssembly document preview"]';
+const cache = new Map();
+
+async function viewerBase({ build, url }) {
+  if (build) {
+    // Static builds can have a deployment prefix, e.g. /latexd/.
+    const html = await readFile(path.join(build, "index.html"), "utf8");
+    const prefix = html.match(/href="(\/[^"]*?)wasi\/latexd-wasi/);
+    return new URL(prefix?.[1] ?? "/", "https://viewer.invalid/").href;
+  }
+  const base = new URL(url);
+  if (base.protocol !== "https:" || base.username || base.password || base.search || base.hash) {
+    throw new Error("Expected an HTTPS viewer base URL");
+  }
+  if (!base.pathname.endsWith("/")) base.pathname += "/";
+  return base.href;
+}
+
+async function loadAsset(route, build, relative) {
+  if (!build) {
+    const response = await route.fetch({ maxRedirects: 0 });
+    if (response.status() !== 200) return null;
+    return { body: await response.body(), contentType: response.headers()["content-type"] };
+  }
+  const name = relative || "index.html";
+  if (!/^[\w./-]+$/.test(name) || name.split("/").includes("..")) return null;
+  const types = {
+    ".html": "text/html", ".js": "text/javascript", ".css": "text/css",
+    ".json": "application/json", ".wasm": "application/wasm",
+  };
+  const body = await readFile(path.join(build, name));
+  return { body, contentType: types[path.extname(name)] ?? "application/octet-stream" };
+}
+
+async function openViewer(context, base, boot = false, build = null) {
+  await context.routeWebSocket("**/*", socket => socket.close());
+  await context.route("**/*", async route => {
+    const request = route.request();
+    const url = request.url();
+    if (request.method() !== "GET" || !url.startsWith(base)) return route.abort();
+    if (boot && !cache.has(url)) {
+      const asset = await loadAsset(route, build, url.slice(base.length)).catch(() => null);
+      if (asset) cache.set(url, asset);
+    }
+    const asset = cache.get(url);
+    return asset ? route.fulfill(asset) : route.abort();
+  });
+  const page = await context.newPage();
+  await page.goto(base, { waitUntil: "domcontentloaded" });
+  await page.locator('[data-build-revision="1"] .display-list-page').first().waitFor();
+  return page;
+}
+
+async function boot(browser, base, build) {
+  const context = await browser.newContext({ viewport, serviceWorkers: "block", offline: !!build });
+  try {
+    await openViewer(context, base, true, build);
+    const modules = [...cache.keys()].filter(url => url.startsWith(base + "wasi/"));
+    if (modules.length !== 1) throw new Error("Expected exactly one WASI module");
+    const { body } = cache.get(modules[0]);
+    const gzip = modules[0].endsWith(".gzip.bin");
+    const sha = createHash("sha256").update(gzip ? gunzipSync(body) : body).digest("hex");
+    if (gzip && !modules[0].endsWith("/latexd-wasi-" + sha + ".gzip.bin")) {
+      throw new Error("WASI asset digest does not match its filename");
+    }
+    return { sha, viewport, browser: browser.version() };
+  } finally {
+    await context.close();
+  }
+}
+
+async function waitForBuild(page, revision) {
+  // The viewer keeps its last good preview and PDF after failed builds.
+  await page.waitForFunction(({ selector, revision }) => {
+    const current = Number(document.querySelector(selector)?.dataset.buildRevision);
+    return !!document.querySelector(".editor-status__badge--error")
+      || (current > revision && !!document.querySelector(".editor-status__badge--saved"));
+  }, { selector, revision }, { timeout: 135_000 });
+}
+
+function countPages(preview) {
+  const pages = [...preview.querySelectorAll(".display-list-page")];
+  const ids = preview.dataset.pageIds?.split(",");
+  if (pages.length !== ids?.length) return 0;
+  const valid = pages.every((page, index) => {
+    const box = page.querySelector("svg")?.viewBox.baseVal;
+    return ids[index] && page.dataset.pageId === ids[index] && box?.width > 0 && box.height > 0;
+  });
+  return valid ? pages.length : 0;
+}
+
+async function pdfSize(link, previous) {
+  if (!link.href.startsWith("blob:") || link.href === previous) return 0;
+  const pdf = await (await fetch(link.href)).blob();
+  if (pdf.type !== "application/pdf" || pdf.size <= 256) return 0;
+  if (await pdf.slice(0, 5).text() !== "%PDF-") return 0;
+  return /%%EOF\s*$/.test(await pdf.slice(-32).text()) ? pdf.size : 0;
+}
+
+function classify(status) {
+  const message = status.innerText.toLowerCase();
+  if (/timed? ?out/.test(message)) return "timeout";
+  return ["renewcommand", "newcommand", "failed to read", "unreachable", "missing", "memory", "stack"]
+    .find(reason => message.includes(reason)) ?? "other";
+}
+
+async function inspect(browser, base, { folder, entry }) {
+  const context = await browser.newContext({ viewport, serviceWorkers: "block", offline: true });
+  const result = {
+    automatic: false, manual: false, pages: 0, pdf: false, pdf_bytes: 0,
+    page_errors: 0, diagnostics: 0,
+  };
+  let stage = "boot";
+  const start = performance.now();
+  try {
+    context.on("weberror", () => result.page_errors++);
+    const page = await openViewer(context, base);
+    const preview = page.locator(selector);
+    const link = preview.getByRole("link", { name: "Download PDF" });
+    let previous = await link.getAttribute("href");
+
+    stage = "folder";
+    await page.locator('input[type="file"][webkitdirectory]').setInputFiles(folder);
+    await waitForBuild(page, 1);
+
+    stage = "entry";
+    const from = page.getByRole("combobox", { name: "Compile from" });
+    const selected = await from.count() ? from : page.getByRole("combobox", { name: "LaTeX file" });
+    result.automatic = await selected.inputValue() === entry;
+    if (!result.automatic) {
+      const revision = Number(await preview.getAttribute("data-build-revision"));
+      previous = await link.getAttribute("href");
+      await from.selectOption(entry, { timeout: 5000 });
+      await waitForBuild(page, revision);
+      if (await from.inputValue() !== entry) throw new Error();
+      result.manual = true;
+    }
+
+    stage = "compile";
+    if (await page.locator(".editor-status__badge--error").count()) {
+      const category = await page.locator(".editor-status").evaluate(classify);
+      return Object.assign(result, { stage, category });
+    }
+    stage = "preview";
+    result.pages = await preview.evaluate(countPages);
+    if (result.pages === 0) throw new Error();
+    result.diagnostics = await preview.locator(".browser-diagnostics p").count();
+    stage = "pdf";
+    result.pdf_bytes = await link.evaluate(pdfSize, previous);
+    result.pdf = result.pdf_bytes > 0;
+    if (!result.pdf) throw new Error();
+    stage = "page_error";
+    if (result.page_errors) throw new Error();
+    return result;
+  } catch (error) {
+    if (stage === "boot") throw error;
+    return Object.assign(result, { stage, category: error.name === "TimeoutError" ? "timeout" : "other" });
+  } finally {
+    result.elapsed_ms = Math.round(performance.now() - start);
+    await context.close();
+  }
+}
+
+async function main() {
+  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })[Symbol.asyncIterator]();
+  const config = JSON.parse((await lines.next()).value);
+  const base = await viewerBase(config);
+  const local = path.resolve(config.viewer, "../../node_modules/.playwright");
+  if (existsSync(local)) process.env.PLAYWRIGHT_BROWSERS_PATH ??= local;
+  const { chromium } = createRequire(path.join(config.viewer, "package.json"))("@playwright/test");
+  const browser = await chromium.launch();
+  try {
+    console.log(JSON.stringify(await boot(browser, base, config.build)));
+    for await (const line of lines) {
+      console.log(JSON.stringify(await inspect(browser, base, JSON.parse(line))));
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+main().catch(error => {
+  // Playwright exceptions can contain page content and local file names.
+  console.error("Cannot run browser suite (" + error.name + "). Check the viewer build and Playwright.");
+  process.exit(1);
+});

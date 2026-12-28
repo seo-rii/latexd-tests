@@ -97,6 +97,51 @@ metric definitions, measured baselines, and calibrated per-paper gates.
 CI also audits every Git-tracked path and rejects paper-like extensions, binary
 signatures, and files larger than 1 MiB.
 
+## Browser compatibility
+
+Use Python 3.11+, Node.js, and the viewer's Playwright installation with
+Chromium. Prepare the [viewer](https://github.com/seo-rii/latexd/tree/main/web/apps/viewer)
+in a sibling `../latexd` checkout or pass `--latexd`. The runner defaults to
+its static `web/apps/viewer/build` directory. Use `--build` for a different
+build directory or `--url` for a trusted HTTPS deployment.
+
+```bash
+python3 scripts/fetch_corpus.py --tier full --source-only
+python3 scripts/run_browser_suite.py --tier full --output artifacts/local.json
+python3 scripts/run_browser_suite.py --tier full \
+  --url https://seorii.page/latexd/ \
+  --baseline artifacts/local.json --output artifacts/deployed.json
+```
+
+The default tier is `smoke`. Use `--tier full --case 1703.03400` for an individual
+project, repeat `--case` for more, or add `--failed-only` to rerun failures
+from a baseline. A regular comparison requires baseline coverage of every
+selected project. A failed-only run can use a completed partial report.
+The runner reads pinned archives from `--corpus` (the fetcher's `--output`),
+checks each SHA-256, and extracts one temporary project at a time. Set
+`--expected-sha256` to require a specific decompressed WASI module digest.
+
+The runner caches the viewer assets at startup. Each import uses a fresh
+offline context with service workers and WebSockets blocked. Only cached
+GETs can be replayed, including after a compiler worker restart. The runner
+records automatic entry selection separately and retries a different pinned
+entry through **Compile from**. Success requires a newer saved revision,
+rendered SVG pages matching the preview's page IDs, a fresh local PDF blob
+with a header and end marker, and no uncaught page errors. This checks output
+availability. Use the native suite above to measure content and visual fidelity.
+
+The report contains versioned IDs, fixed failure classes, build and browser
+metadata, counts and timings. It excludes source text, local paths and PDFs.
+Without a baseline, any failure returns a nonzero status. With a baseline,
+the gate catches lost successes, lost automatic selections and changed failure
+stages or classes per project. Use `--strict` to also fail on unchanged failures.
+The report is updated after each project. Interrupted runs with fewer rows than
+`selected` cannot be used as baselines.
+
+Set `LATEXD_BROWSER_VIEWER=../latexd/web/apps/viewer` when running
+`python3 -m unittest discover -s tests` to exercise the local build with
+the repository's own fixtures, including an intentional compile failure.
+
 ## Component PDF diff
 
 The repository also vendors 19 small, MIT-licensed cases for isolated text,
