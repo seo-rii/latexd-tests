@@ -47,6 +47,7 @@ jobs:
           python3 -m unittest discover -s tests -v
           python3 scripts/validate_manifest.py
           python3 scripts/validate_manifest.py --manifest corpus/render-benchmarks-cc0.json
+          python3 scripts/validate_manifest.py --manifest corpus/holdout.json
           python3 scripts/validate_component_manifest.py
           python3 scripts/audit_repository.py
 

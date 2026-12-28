@@ -18,13 +18,13 @@ import draw_holdout  # noqa: E402
 import run_holdout  # noqa: E402
 from aggregate_corpus import aggregate, markdown  # noqa: E402
 from draw_holdout import (  # noqa: E402
-    MAX_ATTEMPTS, STRATA, Arxiv, belongs, draw, draw_place, months, places,
+    BENCHMARK_MANIFEST, DEFAULT_SEED, MAX_ATTEMPTS, STRATA, Arxiv, belongs, draw, draw_place, months, places,
     query_url, read_feed,
 )
 from manifest import (  # noqa: E402
     OPTIONAL_FIDELITY_THRESHOLDS, ManifestError, read_manifest, validate_manifest,
 )
-from refresh_licensed_manifest import DEFAULT_CASE_CONTRACT  # noqa: E402
+from refresh_licensed_manifest import DEFAULT_CASE_CONTRACT, read_seed  # noqa: E402
 from run_suite import DEFAULT_MANIFEST, manifest_digest  # noqa: E402
 from test_corpus_coverage import measured  # noqa: E402
 
@@ -190,6 +190,48 @@ class HoldoutDrawTests(unittest.TestCase):
                 ):
                     draw_holdout.main()
                 self.assertIn(message, errors.getvalue())
+
+
+class PinnedHoldoutTests(unittest.TestCase):
+    """Check the committed draw against the rule that was committed before it."""
+
+    def setUp(self):
+        self.seed, self.selected = read_seed(DEFAULT_SEED)
+        self.manifest = read_manifest(run_holdout.DEFAULT_MANIFEST)
+
+    def test_manifest_pins_the_drawn_papers_outside_the_other_corpora(self):
+        self.assertEqual(self.manifest["purpose"], "holdout")
+        cases = self.manifest["cases"]
+        self.assertEqual([(case["field"], case["arxiv_id"]) for case in cases], self.selected)
+        self.assertEqual(len(cases), 30)
+        known = {
+            case["arxiv_id"]
+            for path in (DEFAULT_MANIFEST, BENCHMARK_MANIFEST) for case in read_manifest(path)["cases"]
+        }
+        self.assertFalse(known & {case["arxiv_id"] for case in cases})
+        for case in cases:
+            self.assertEqual({key: case[key] for key in DEFAULT_CASE_CONTRACT}, DEFAULT_CASE_CONTRACT)
+            self.assertTrue(belongs(case["primary_category"], STRATA[case["field"]][1]))
+
+    def test_log_follows_the_written_rule_without_gaps(self):
+        development = read_manifest(DEFAULT_MANIFEST)["coverage_contract"]["field_counts"]
+        counts = places(development, 30)
+        self.assertEqual({field: len(ids) for field, ids in self.seed["fields"].items()}, counts)
+        expected = iter(self.seed["draws"])
+        for field, count in counts.items():
+            for place in range(count):
+                span = months(STRATA[field][0], place, count)
+                for attempt in range(MAX_ATTEMPTS):
+                    entry = next(expected)
+                    self.assertEqual((entry["field"], entry["place"], entry["attempt"]), (field, place, attempt))
+                    by_month, by_position = draw(field, place, attempt)
+                    self.assertEqual(entry["month"], span[by_month % len(span)])
+                    if entry["result"] != "empty_month":
+                        self.assertEqual(entry["position"], by_position % entry["submissions"])
+                    if entry["result"] == "selected":
+                        self.assertEqual(entry["arxiv_id"], self.seed["fields"][field][place])
+                        break
+        self.assertIsNone(next(expected, None))
 
 
 class HoldoutReportTests(unittest.TestCase):

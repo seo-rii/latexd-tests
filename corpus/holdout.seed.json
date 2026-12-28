@@ -1,0 +1,621 @@
+{
+  "schema_version": 1,
+  "purpose": "holdout",
+  "rule": "latexd-tests holdout v1",
+  "target_case_count": 30,
+  "smoke_ids": [],
+  "fields": {
+    "artificial_intelligence": [
+      "cs/0205079",
+      "1612.00882",
+      "1905.11866"
+    ],
+    "computer_vision": [
+      "cs/0303015",
+      "1102.3830",
+      "2211.06097"
+    ],
+    "natural_language_processing": [
+      "cs/0105003",
+      "1605.07515",
+      "2109.06950"
+    ],
+    "computer_systems_and_security": [
+      "cs/0401027",
+      "0912.2555",
+      "2512.08551"
+    ],
+    "mathematics": [
+      "math/0009155",
+      "2004.09692"
+    ],
+    "statistics": [
+      "1011.5757",
+      "2409.09168"
+    ],
+    "astrophysics_and_gravity": [
+      "0909.5513",
+      "2412.00582"
+    ],
+    "high_energy_and_nuclear_physics": [
+      "0712.1136",
+      "1404.1013"
+    ],
+    "condensed_matter": [
+      "cond-mat/0011173",
+      "2206.04721"
+    ],
+    "quantum_science": [
+      "0908.2655",
+      "2105.04772"
+    ],
+    "quantitative_biology": [
+      "q-bio/0507040",
+      "1507.02007"
+    ],
+    "electrical_engineering_and_control": [
+      "0803.0778",
+      "2107.01101"
+    ],
+    "quantitative_finance": [
+      "2011.05381"
+    ],
+    "economics": [
+      "2211.13605"
+    ]
+  },
+  "overrides": {},
+  "draws": [
+    {
+      "field": "artificial_intelligence",
+      "place": 0,
+      "attempt": 0,
+      "month": "2002-08",
+      "submissions": 7,
+      "position": 3,
+      "arxiv_id": "cs/0208019",
+      "result": "metadata"
+    },
+    {
+      "field": "artificial_intelligence",
+      "place": 0,
+      "attempt": 1,
+      "month": "2008-04",
+      "submissions": 51,
+      "position": 4,
+      "arxiv_id": "0804.0524",
+      "result": "metadata"
+    },
+    {
+      "field": "artificial_intelligence",
+      "place": 0,
+      "attempt": 2,
+      "month": "2007-02",
+      "submissions": 16,
+      "position": 11,
+      "arxiv_id": "cs/0702148",
+      "result": "primary_category"
+    },
+    {
+      "field": "artificial_intelligence",
+      "place": 0,
+      "attempt": 3,
+      "month": "2005-09",
+      "submissions": 12,
+      "position": 5,
+      "arxiv_id": "cs/0509033",
+      "result": "metadata"
+    },
+    {
+      "field": "artificial_intelligence",
+      "place": 0,
+      "attempt": 4,
+      "month": "2007-12",
+      "submissions": 47,
+      "position": 27,
+      "arxiv_id": "0712.2682",
+      "result": "primary_category"
+    },
+    {
+      "field": "artificial_intelligence",
+      "place": 0,
+      "attempt": 5,
+      "month": "2002-05",
+      "submissions": 11,
+      "position": 10,
+      "arxiv_id": "cs/0205079",
+      "result": "selected"
+    },
+    {
+      "field": "artificial_intelligence",
+      "place": 1,
+      "attempt": 0,
+      "month": "2010-07",
+      "submissions": 70,
+      "position": 27,
+      "arxiv_id": "1007.1270",
+      "result": "primary_category"
+    },
+    {
+      "field": "artificial_intelligence",
+      "place": 1,
+      "attempt": 1,
+      "month": "2012-06",
+      "submissions": 532,
+      "position": 191,
+      "arxiv_id": "1206.4630",
+      "result": "metadata"
+    },
+    {
+      "field": "artificial_intelligence",
+      "place": 1,
+      "attempt": 2,
+      "month": "2016-12",
+      "submissions": 571,
+      "position": 68,
+      "arxiv_id": "1612.00882",
+      "result": "selected"
+    },
+    {
+      "field": "artificial_intelligence",
+      "place": 2,
+      "attempt": 0,
+      "month": "2019-05",
+      "submissions": 2373,
+      "position": 1900,
+      "arxiv_id": "1905.11866",
+      "result": "selected"
+    },
+    {
+      "field": "computer_vision",
+      "place": 0,
+      "attempt": 0,
+      "month": "2007-10",
+      "submissions": 9,
+      "position": 8,
+      "arxiv_id": "0710.5547",
+      "result": "metadata"
+    },
+    {
+      "field": "computer_vision",
+      "place": 0,
+      "attempt": 1,
+      "month": "2000-12",
+      "result": "empty_month"
+    },
+    {
+      "field": "computer_vision",
+      "place": 0,
+      "attempt": 2,
+      "month": "2006-01",
+      "submissions": 4,
+      "position": 2,
+      "arxiv_id": "cs/0601106",
+      "result": "metadata"
+    },
+    {
+      "field": "computer_vision",
+      "place": 0,
+      "attempt": 3,
+      "month": "2001-05",
+      "submissions": 1,
+      "position": 0,
+      "arxiv_id": "cs/0105026",
+      "result": "metadata"
+    },
+    {
+      "field": "computer_vision",
+      "place": 0,
+      "attempt": 4,
+      "month": "2002-02",
+      "submissions": 2,
+      "position": 0,
+      "arxiv_id": "cs/0202009",
+      "result": "primary_category"
+    },
+    {
+      "field": "computer_vision",
+      "place": 0,
+      "attempt": 5,
+      "month": "2001-10",
+      "result": "empty_month"
+    },
+    {
+      "field": "computer_vision",
+      "place": 0,
+      "attempt": 6,
+      "month": "2001-10",
+      "result": "empty_month"
+    },
+    {
+      "field": "computer_vision",
+      "place": 0,
+      "attempt": 7,
+      "month": "2000-06",
+      "submissions": 2,
+      "position": 0,
+      "arxiv_id": "cs/0006040",
+      "result": "source"
+    },
+    {
+      "field": "computer_vision",
+      "place": 0,
+      "attempt": 8,
+      "month": "2002-12",
+      "submissions": 10,
+      "position": 5,
+      "arxiv_id": "cs/0212037",
+      "result": "primary_category"
+    },
+    {
+      "field": "computer_vision",
+      "place": 0,
+      "attempt": 9,
+      "month": "2002-02",
+      "submissions": 2,
+      "position": 0,
+      "arxiv_id": "cs/0202009",
+      "result": "primary_category"
+    },
+    {
+      "field": "computer_vision",
+      "place": 0,
+      "attempt": 10,
+      "month": "2003-03",
+      "submissions": 2,
+      "position": 0,
+      "arxiv_id": "cs/0303015",
+      "result": "selected"
+    },
+    {
+      "field": "computer_vision",
+      "place": 1,
+      "attempt": 0,
+      "month": "2011-02",
+      "submissions": 22,
+      "position": 15,
+      "arxiv_id": "1102.3830",
+      "result": "selected"
+    },
+    {
+      "field": "computer_vision",
+      "place": 2,
+      "attempt": 0,
+      "month": "2022-03",
+      "submissions": 2269,
+      "position": 1741,
+      "arxiv_id": "2203.13944",
+      "result": "primary_category"
+    },
+    {
+      "field": "computer_vision",
+      "place": 2,
+      "attempt": 1,
+      "month": "2022-11",
+      "submissions": 1995,
+      "position": 527,
+      "arxiv_id": "2211.06097",
+      "result": "selected"
+    },
+    {
+      "field": "natural_language_processing",
+      "place": 0,
+      "attempt": 0,
+      "month": "2001-05",
+      "submissions": 11,
+      "position": 2,
+      "arxiv_id": "cs/0105003",
+      "result": "selected"
+    },
+    {
+      "field": "natural_language_processing",
+      "place": 1,
+      "attempt": 0,
+      "month": "2011-01",
+      "submissions": 7,
+      "position": 1,
+      "arxiv_id": "1101.2804",
+      "result": "primary_category"
+    },
+    {
+      "field": "natural_language_processing",
+      "place": 1,
+      "attempt": 1,
+      "month": "2016-05",
+      "submissions": 120,
+      "position": 92,
+      "arxiv_id": "1605.07515",
+      "result": "selected"
+    },
+    {
+      "field": "natural_language_processing",
+      "place": 2,
+      "attempt": 0,
+      "month": "2021-09",
+      "submissions": 1130,
+      "position": 571,
+      "arxiv_id": "2109.06950",
+      "result": "selected"
+    },
+    {
+      "field": "computer_systems_and_security",
+      "place": 0,
+      "attempt": 0,
+      "month": "2004-01",
+      "submissions": 14,
+      "position": 12,
+      "arxiv_id": "cs/0401027",
+      "result": "selected"
+    },
+    {
+      "field": "computer_systems_and_security",
+      "place": 1,
+      "attempt": 0,
+      "month": "2012-02",
+      "submissions": 279,
+      "position": 119,
+      "arxiv_id": "1202.2572",
+      "result": "metadata"
+    },
+    {
+      "field": "computer_systems_and_security",
+      "place": 1,
+      "attempt": 1,
+      "month": "2009-12",
+      "submissions": 150,
+      "position": 86,
+      "arxiv_id": "0912.2555",
+      "result": "selected"
+    },
+    {
+      "field": "computer_systems_and_security",
+      "place": 2,
+      "attempt": 0,
+      "month": "2025-12",
+      "submissions": 1605,
+      "position": 474,
+      "arxiv_id": "2512.08551",
+      "result": "selected"
+    },
+    {
+      "field": "mathematics",
+      "place": 0,
+      "attempt": 0,
+      "month": "2000-09",
+      "submissions": 196,
+      "position": 117,
+      "arxiv_id": "math/0009155",
+      "result": "selected"
+    },
+    {
+      "field": "mathematics",
+      "place": 1,
+      "attempt": 0,
+      "month": "2020-04",
+      "submissions": 2311,
+      "position": 1558,
+      "arxiv_id": "2004.09692",
+      "result": "selected"
+    },
+    {
+      "field": "statistics",
+      "place": 0,
+      "attempt": 0,
+      "month": "2016-08",
+      "submissions": 252,
+      "position": 170,
+      "arxiv_id": "1608.06196",
+      "result": "primary_category"
+    },
+    {
+      "field": "statistics",
+      "place": 0,
+      "attempt": 1,
+      "month": "2010-11",
+      "submissions": 187,
+      "position": 156,
+      "arxiv_id": "1011.5757",
+      "result": "selected"
+    },
+    {
+      "field": "statistics",
+      "place": 1,
+      "attempt": 0,
+      "month": "2022-12",
+      "submissions": 469,
+      "position": 208,
+      "arxiv_id": "2212.06925",
+      "result": "primary_category"
+    },
+    {
+      "field": "statistics",
+      "place": 1,
+      "attempt": 1,
+      "month": "2024-09",
+      "submissions": 619,
+      "position": 271,
+      "arxiv_id": "2409.09168",
+      "result": "selected"
+    },
+    {
+      "field": "astrophysics_and_gravity",
+      "place": 0,
+      "attempt": 0,
+      "month": "2009-09",
+      "submissions": 1358,
+      "position": 1304,
+      "arxiv_id": "0909.5513",
+      "result": "selected"
+    },
+    {
+      "field": "astrophysics_and_gravity",
+      "place": 1,
+      "attempt": 0,
+      "month": "2013-06",
+      "submissions": 1368,
+      "position": 649,
+      "arxiv_id": "1306.3471",
+      "result": "primary_category"
+    },
+    {
+      "field": "astrophysics_and_gravity",
+      "place": 1,
+      "attempt": 1,
+      "month": "2024-11",
+      "submissions": 2001,
+      "position": 1998,
+      "arxiv_id": "2412.00582",
+      "result": "selected"
+    },
+    {
+      "field": "high_energy_and_nuclear_physics",
+      "place": 0,
+      "attempt": 0,
+      "month": "2007-12",
+      "submissions": 1055,
+      "position": 260,
+      "arxiv_id": "0712.1136",
+      "result": "selected"
+    },
+    {
+      "field": "high_energy_and_nuclear_physics",
+      "place": 1,
+      "attempt": 0,
+      "month": "2017-04",
+      "submissions": 1183,
+      "position": 207,
+      "arxiv_id": "1704.01872",
+      "result": "source"
+    },
+    {
+      "field": "high_energy_and_nuclear_physics",
+      "place": 1,
+      "attempt": 1,
+      "month": "2014-04",
+      "submissions": 1217,
+      "position": 137,
+      "arxiv_id": "1404.1013",
+      "result": "selected"
+    },
+    {
+      "field": "condensed_matter",
+      "place": 0,
+      "attempt": 0,
+      "month": "2000-11",
+      "submissions": 575,
+      "position": 188,
+      "arxiv_id": "cond-mat/0011173",
+      "result": "selected"
+    },
+    {
+      "field": "condensed_matter",
+      "place": 1,
+      "attempt": 0,
+      "month": "2022-06",
+      "submissions": 1625,
+      "position": 462,
+      "arxiv_id": "2206.04721",
+      "result": "selected"
+    },
+    {
+      "field": "quantum_science",
+      "place": 0,
+      "attempt": 0,
+      "month": "2009-08",
+      "submissions": 311,
+      "position": 204,
+      "arxiv_id": "0908.2655",
+      "result": "selected"
+    },
+    {
+      "field": "quantum_science",
+      "place": 1,
+      "attempt": 0,
+      "month": "2021-05",
+      "submissions": 878,
+      "position": 279,
+      "arxiv_id": "2105.04772",
+      "result": "selected"
+    },
+    {
+      "field": "quantitative_biology",
+      "place": 0,
+      "attempt": 0,
+      "month": "2005-07",
+      "submissions": 56,
+      "position": 46,
+      "arxiv_id": "q-bio/0507040",
+      "result": "selected"
+    },
+    {
+      "field": "quantitative_biology",
+      "place": 1,
+      "attempt": 0,
+      "month": "2015-07",
+      "submissions": 181,
+      "position": 35,
+      "arxiv_id": "1507.02007",
+      "result": "selected"
+    },
+    {
+      "field": "electrical_engineering_and_control",
+      "place": 0,
+      "attempt": 0,
+      "month": "2008-03",
+      "submissions": 84,
+      "position": 10,
+      "arxiv_id": "0803.0778",
+      "result": "selected"
+    },
+    {
+      "field": "electrical_engineering_and_control",
+      "place": 1,
+      "attempt": 0,
+      "month": "2021-07",
+      "submissions": 1766,
+      "position": 101,
+      "arxiv_id": "2107.01101",
+      "result": "selected"
+    },
+    {
+      "field": "quantitative_finance",
+      "place": 0,
+      "attempt": 0,
+      "month": "2015-12",
+      "submissions": 69,
+      "position": 18,
+      "arxiv_id": "1512.03164",
+      "result": "primary_category"
+    },
+    {
+      "field": "quantitative_finance",
+      "place": 0,
+      "attempt": 1,
+      "month": "2020-11",
+      "submissions": 95,
+      "position": 40,
+      "arxiv_id": "2011.05381",
+      "result": "selected"
+    },
+    {
+      "field": "economics",
+      "place": 0,
+      "attempt": 0,
+      "month": "2018-04",
+      "submissions": 38,
+      "position": 5,
+      "arxiv_id": "1805.12107",
+      "result": "metadata"
+    },
+    {
+      "field": "economics",
+      "place": 0,
+      "attempt": 1,
+      "month": "2022-11",
+      "submissions": 139,
+      "position": 105,
+      "arxiv_id": "2211.13605",
+      "result": "selected"
+    }
+  ]
+}
