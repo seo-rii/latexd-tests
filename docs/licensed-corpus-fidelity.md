@@ -83,6 +83,26 @@ A region with few common tokens shows where wrong text comes from. It does not
 show missing text, because the reference PDF has no regions. The aggregate adds
 the counts of all papers up and prints them by region.
 
+## Page checks
+
+`page_checks` looks at every page of both PDFs, also at pages without a partner.
+It stores the ink pixels of each page and how far text reaches out of the media
+box, and derives these page lists for each side:
+
+- `blank_pages` have no ink.
+- `sparse_pages` have some ink, but less than a tenth of the median page of the
+  reference. The first and the last page are left out.
+- `overflow_pages` have a line of text that reaches more than 5 pt out of the
+  page. Poppler's `pdftohtml` supplies the positions, because `pdftotext` and
+  the page rasters drop everything outside the page.
+
+`first_page_ink_share` is the ink of page one divided by the ink of the
+reference page. The aggregate counts only pages that latexd has in excess of the
+reference: some references have blank pages or text in clipped figures too.
+
+The checks see what is in the PDF. They miss images and rules outside the page,
+and symbols that latexd replaces when it writes the PDF.
+
 ## Page correspondence
 
 An inserted page can lower the ink overlap of every later page. The licensed

@@ -16,6 +16,7 @@ from aggregate_corpus import aggregate, main, markdown  # noqa: E402
 from manifest import read_manifest, select_cases  # noqa: E402
 from oracle_details import METHOD as ORACLE_DETAILS  # noqa: E402
 from page_alignment import METHOD, alignment_metrics  # noqa: E402
+from page_checks import METHOD as PAGE_CHECKS, page_checks  # noqa: E402
 from run_suite import DEFAULT_MANIFEST, checkout_revision, manifest_digest, write_summary  # noqa: E402
 
 
@@ -24,6 +25,13 @@ def region(tokens: int, unique: int, common: int) -> dict:
         f"{prefix}{name}_count": value for prefix in ("", "normalized_")
         for name, value in (("token", tokens), ("unique_token", unique), ("common_unique_token", common))
     }
+
+
+def checks(latexd: list[int], pdflatex: list[int], overflow: list[int] | None = None) -> dict:
+    return page_checks(
+        {"latexd": latexd, "pdflatex": pdflatex},
+        {"latexd": overflow or [0] * len(latexd), "pdflatex": [0] * len(pdflatex)},
+    )
 
 
 def measured(case: dict) -> dict:
@@ -50,11 +58,17 @@ def measured(case: dict) -> dict:
                 "pdflatex_unique_token_coverage": 1.0,
                 "latexd_unique_token_coverage": 1.0,
                 "unique_token_jaccard": 1.0,
+                "latexd_token_count": 18, "pdflatex_token_count": 18,
             },
+            "page_checks": checks([50, 50], [50, 50]),
             "all_pages_raster": {
                 "dpi": 36, "common_page_count": 2, "unmatched_page_count": 0,
                 "min_ink_iou": 1.0, "mean_ink_iou": 1.0, "mean_ink_iou_including_unmatched": 1.0,
-                "pages": [{"page_number": 1, "ink_iou": 1.0}, {"page_number": 2, "ink_iou": 1.0}],
+                "pages": [
+                    {"page_number": number, "ink_iou": 1.0,
+                     "latexd_ink_pixel_count": 50, "pdflatex_ink_pixel_count": 50}
+                    for number in (1, 2)
+                ],
             },
         },
     }
@@ -70,6 +84,7 @@ class CorpusCoverageTests(unittest.TestCase):
             "suite_revision": "b" * 40,
             "manifest_sha256": manifest_digest(self.manifest),
             "raster_dpi": 36,
+            "page_checks": PAGE_CHECKS,
             "oracle_details": ORACLE_DETAILS,
             "case_timeout_seconds": 300,
             "memory_limit_mib": 3072,
@@ -91,7 +106,6 @@ class CorpusCoverageTests(unittest.TestCase):
             shard["run"]["page_alignment"] = METHOD
             for row in shard["cases"]:
                 comparison = row["pdf_comparison"]
-                comparison["text"].update(latexd_token_count=18, pdflatex_token_count=18)
                 comparison["page_alignment"] = {"status": "insufficient_evidence"}
         case = self.first["pdf_comparison"]
         pairs = [{
@@ -244,6 +258,41 @@ class CorpusCoverageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "undeclared"):
             self.merge()
 
+    def test_page_checks_count_only_pages_beyond_the_reference(self):
+        comparison = self.first["pdf_comparison"]
+        comparison["text"]["latexd_token_count"] = 9
+        for page, ink in zip(comparison["all_pages_raster"]["pages"], (10, 0)):
+            page["latexd_ink_pixel_count"] = ink
+        comparison["page_checks"] = checks([10, 0], [50, 50], [6, 300])
+        result = self.merge()
+        self.assertEqual(result["cases"][0]["page_checks"], {
+            "first_page_ink_share": 0.2, "token_count_ratio": 0.5, "extra_blank_pages": 1,
+            "extra_sparse_pages": 0, "extra_overflow_pages": 2, "max_text_overflow_pt": 300,
+        })
+        totals = result["summary"]["page_checks"]
+        self.assertEqual((totals["papers"], totals["papers_with_extra_overflow_pages"]), (100, 1))
+        self.assertEqual((totals["extra_blank_pages"], totals["min_token_count_ratio"]), (1, 0.5))
+        self.assertIn("| Initial | 100 | 1 in 1 | 0 in 0 | 2 in 1 | 0.200 | 0.500 |", markdown(result))
+
+    def test_page_checks_must_agree_with_their_counts_and_the_rasters(self):
+        comparison = self.first["pdf_comparison"]
+        good = comparison["page_checks"]
+        for bad in (
+            None, {}, {**good, "excerpt": "private excerpt"}, {**good, "first_page_ink_share": 0.9},
+            {**good, "latexd": {**good["latexd"], "blank_pages": [1]}},
+            {**good, "latexd": {**good["latexd"], "text_overflow_pt": [0, "9"]}},
+            checks([50], [50, 50]), checks([50, 40], [50, 50]),
+        ):
+            with self.subTest(bad=bad), patch.dict(comparison, page_checks=bad):
+                with self.assertRaises(ValueError):
+                    self.merge()
+        with patch.dict(comparison["text"], latexd_token_count=None), self.assertRaises(ValueError):
+            self.merge()
+        for shard in self.shards:
+            del shard["run"]["page_checks"]
+        with self.assertRaisesRegex(ValueError, "undeclared page checks"):
+            self.merge()
+
     def test_region_counts_are_pooled_and_name_the_weak_part(self):
         self.first["text_regions"]["regions"]["fallback"] = region(3, 2, 0)
         result = self.merge()
@@ -273,14 +322,15 @@ class CorpusCoverageTests(unittest.TestCase):
         with patch.dict(self.first, text_regions=None), self.assertRaises(ValueError):
             self.merge()
 
-    def test_summaries_from_before_the_oracle_details_still_combine(self):
+    def test_summaries_from_before_the_added_details_still_combine(self):
         for shard in self.shards:
-            del shard["run"]["oracle_details"]
+            del shard["run"]["oracle_details"], shard["run"]["page_checks"]
             for row in shard["cases"]:
-                del row["first_page_raster"], row["text_regions"]
+                del row["first_page_raster"], row["text_regions"], row["pdf_comparison"]["page_checks"]
         result = self.merge()
         self.assertEqual(result["summary"]["clean"], 100)
         self.assertNotIn("First-page raster", markdown(result))
+        self.assertNotIn("Page checks", markdown(result))
 
     def allow(self, *findings):
         """Review findings of the first paper, whatever the committed manifest allows."""
@@ -298,6 +348,7 @@ class CorpusCoverageTests(unittest.TestCase):
         comparison["all_pages_raster"].update(
             unmatched_page_count=1, mean_ink_iou_including_unmatched=0.666667
         )
+        comparison["page_checks"] = checks([50, 50], [50, 50, 50])
         totals = self.merge()["summary"]
         self.assertEqual(totals["known_only"], 1)
         self.assertEqual(totals["clean"], 99)

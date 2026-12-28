@@ -16,6 +16,7 @@ from oracle_details import (
 from page_alignment import (
     MAX_PAGES, MAX_TOKENS, METHOD, MIN_COMMON, MIN_DICE, UNAVAILABLE, alignment_metrics,
 )
+from page_checks import METHOD as PAGE_CHECKS, PAGE_KINDS, SIDES, checked_page_checks, page_check_metrics
 from pdf_diff import evaluate_pdf_comparison
 from run_suite import DEFAULT_MANIFEST, REVISION, manifest_digest
 
@@ -83,6 +84,19 @@ def checked_alignment(comparison: dict, actual: int, reference: int, indexed: li
         "inconsistent alignment metrics",
     )
     return {"status": status, **metrics}
+
+
+def checked_page_metrics(comparison: dict, actual: int, reference: int) -> dict:
+    checks = checked_page_checks(comparison.get("page_checks"), actual, reference)
+    for page in comparison["all_pages_raster"]["pages"]:
+        require(
+            all(page[f"{side}_ink_pixel_count"] == checks[side]["ink_pixel_counts"][page["page_number"] - 1]
+                for side in SIDES),
+            "page checks contradict the page rasters",
+        )
+    counts = [comparison["text"][f"{side}_token_count"] for side in SIDES]
+    require(all(type(value) is int and value >= 0 for value in counts), "invalid token count")
+    return page_check_metrics(comparison)
 
 
 def checked_raster_cause(case: dict, report: dict) -> dict:
@@ -170,6 +184,10 @@ def checked_case(case: dict, report: dict, run: dict) -> dict:
         row["page_alignment"] = checked_alignment(comparison, actual, reference, ious)
     else:
         require("page_alignment" not in comparison, "undeclared page alignment")
+    if "page_checks" in run:
+        row["page_checks"] = checked_page_metrics(comparison, actual, reference)
+    else:
+        require("page_checks" not in comparison, "undeclared page checks")
     if "oracle_details" in run:
         row["first_page_raster"] = checked_raster_cause(case, report)
         row["text_regions"] = checked_text_regions(report["text_regions"])
@@ -185,6 +203,17 @@ def checked_case(case: dict, report: dict, run: dict) -> dict:
         text_jaccard=ratio(text["unique_token_jaccard"]),
     )
     return row
+
+
+def page_check_totals(entries: list[dict]) -> dict:
+    result = {"papers": len(entries)}
+    for kind in PAGE_KINDS:
+        counts = [entry[f"extra_{kind}_pages"] for entry in entries]
+        result[f"papers_with_extra_{kind}_pages"] = sum(count > 0 for count in counts)
+        result[f"extra_{kind}_pages"] = sum(counts)
+    for key in ("first_page_ink_share", "token_count_ratio"):
+        result[f"min_{key}"] = min((e[key] for e in entries if e[key] is not None), default=None)
+    return result
 
 
 def totals(rows: list[dict]) -> dict:
@@ -214,6 +243,7 @@ def totals(rows: list[dict]) -> dict:
             entry["mean_ink_iou_including_gaps"] for entry in aligned
         ) if aligned else None,
     }
+    result["page_checks"] = page_check_totals([row["page_checks"] for row in measured if "page_checks" in row])
     causes = [row["first_page_raster"]["status"] for row in measured if "first_page_raster" in row]
     result["first_page_raster"] = {status: causes.count(status) for status in RASTER_STATUSES}
     result["text_regions"] = region_totals([row["text_regions"] for row in measured if "text_regions" in row])
@@ -240,6 +270,7 @@ def aggregate(manifest: dict, tier: str, shards: list[dict], rechecks: list[dict
     run = shards[0]["run"]
     require(isinstance(run, dict), "missing run metadata")
     require(run.get("page_alignment", METHOD) == METHOD, "unsupported page alignment")
+    require(run.get("page_checks", PAGE_CHECKS) == PAGE_CHECKS, "unsupported page checks")
     require(run.get("oracle_details", ORACLE_DETAILS) == ORACLE_DETAILS, "unsupported oracle details")
     for key in ("latexd_revision", "suite_revision"):
         require(isinstance(run[key], str) and REVISION.fullmatch(run[key]), f"invalid {key}")
@@ -289,6 +320,7 @@ def aggregate(manifest: dict, tier: str, shards: list[dict], rechecks: list[dict
         "initial_latexd_revision": run["latexd_revision"],
         "raster_dpi": run["raster_dpi"],
         "page_alignment": run.get("page_alignment"),
+        "page_checks": run.get("page_checks"),
         "oracle_details": run.get("oracle_details"),
         "case_timeout_seconds": run["case_timeout_seconds"],
         "memory_limit_mib": run["memory_limit_mib"],
@@ -302,6 +334,25 @@ def aggregate(manifest: dict, tier: str, shards: list[dict], rechecks: list[dict
         "rechecks": history,
     }
     return without_papers(result) if holdout else result
+
+
+def page_check_markdown(scopes: dict) -> list[str]:
+    lines = [
+        "### Page checks",
+        "",
+        "| Scope | Papers | Extra blank pages | Extra sparse pages | Extra pages with cut-off text "
+        "| Lowest first-page ink share | Lowest token count ratio |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for label, entry in scopes.items():
+        data = entry["page_checks"]
+        counts = [
+            f"{data[f'extra_{kind}_pages']} in {data[f'papers_with_extra_{kind}_pages']}" for kind in PAGE_KINDS
+        ]
+        lowest = [data["min_first_page_ink_share"], data["min_token_count_ratio"]]
+        cells = counts + ["n/a" if value is None else f"{value:.3f}" for value in lowest]
+        lines.append(f"| {label} | {data['papers']} | " + " | ".join(cells) + " |")
+    return [*lines, "", "Page counts are pages more than the oracle has, followed by the number of papers.", ""]
 
 
 def raster_markdown(result: dict, groups: dict) -> list[str]:
@@ -388,6 +439,8 @@ def markdown(result: dict) -> str:
                 f"| {data['unpaired_pdflatex_pages']} | {score} |"
             )
         lines.extend(["", "Page totals and medians cover scored PDFs only. Gates use the original page indices.", ""])
+    if result["page_checks"]:
+        lines.extend(page_check_markdown({**groups, **result["by_render_mode"]}))
     if result["oracle_details"]:
         lines.extend(raster_markdown(result, groups))
         lines.extend(region_markdown(groups))

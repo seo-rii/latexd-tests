@@ -606,7 +606,9 @@ class SummaryTests(unittest.TestCase):
             with patch("run_suite.compare_pdfs", return_value=comparison) as compare:
                 result = evaluate_case_fidelity(case, report, raster_dpi=36)
 
-        compare.assert_called_once_with(internal_pdf, oracle_pdf, raster_dpi=36, page_alignment=True)
+        compare.assert_called_once_with(
+            internal_pdf, oracle_pdf, raster_dpi=36, page_alignment=True, page_checks=True
+        )
         self.assertEqual(result["render_mode"], "semantic_layout")
         self.assertEqual(result["expected_render_mode"], "semantic_layout")
         self.assertEqual(

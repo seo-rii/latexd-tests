@@ -13,6 +13,7 @@ from itertools import chain, zip_longest
 from pathlib import Path
 
 from page_alignment import MAX_PAGES, align_pages
+from page_checks import page_checks as check_pages, text_overflow_by_page
 
 
 TOKEN = re.compile(r"[^\W_]+(?:['’-][^\W_]+)*", re.UNICODE)
@@ -60,6 +61,15 @@ def _tokens_by_page(pdf: Path) -> list[list[str]]:
     if len(pages) > 1 and not pages[-1].strip():
         pages.pop()
     return [TOKEN.findall(page) for page in pages]
+
+
+def _text_overflow(pdf: Path, expected_pages: int) -> list[int]:
+    # pdftotext drops characters outside the page. pdftohtml reports every line.
+    xml = run_pdf_tool(["pdftohtml", "-xml", "-i", "-stdout", "-q", "-zoom", "1", str(pdf)])
+    overflow = text_overflow_by_page(xml.decode("utf-8", errors="replace"))
+    if len(overflow) != expected_pages:
+        raise RuntimeError("pdftohtml page count does not match pdfinfo")
+    return overflow
 
 
 def rasterize_pages(
@@ -152,6 +162,11 @@ def text_overlap_metrics(latexd_tokens: list[str], pdflatex_tokens: list[str]) -
         "latexd_unique_token_coverage": round(len(common) / max(len(latexd_unique), 1), 6),
         "unique_token_jaccard": round(len(common) / max(len(union), 1), 6),
     }
+
+
+def ink_pixel_count(raster: GrayscaleRaster, ink_threshold: int) -> int:
+    # Deleting the ink bytes counts them without a Python loop over the pixels.
+    return len(raster.pixels) - len(raster.pixels.translate(None, bytes(range(ink_threshold))))
 
 
 def raster_overlap_metrics(
@@ -271,6 +286,7 @@ def compare_pdfs(
     ink_threshold: int = 245,
     artifact_dir: Path | None = None,
     page_alignment: bool = False,
+    page_checks: bool = False,
 ) -> dict[str, object]:
     latexd_pages = pdf_page_count(latexd_pdf)
     pdflatex_pages = pdf_page_count(pdflatex_pdf)
@@ -287,6 +303,7 @@ def compare_pdfs(
             ink_threshold,
             artifact_dir,
             page_alignment,
+            page_checks,
         )
 
 
@@ -300,6 +317,7 @@ def _compare_pdf_rasters(
     ink_threshold: int,
     artifact_dir: Path | None,
     page_alignment: bool,
+    page_checks: bool,
 ) -> dict[str, object]:
     latexd_rasters = rasterize_pages(
         latexd_pdf, raster_dir / "latexd", raster_dpi, expected_pages=latexd_page_count
@@ -308,9 +326,13 @@ def _compare_pdf_rasters(
         pdflatex_pdf, raster_dir / "pdflatex", raster_dpi, expected_pages=pdflatex_page_count
     )
     page_rasters = []
+    ink: dict[str, list[int]] = {"latexd": [], "pdflatex": []}
     for page_number, (latexd, pdflatex) in enumerate(
         zip_longest(latexd_rasters, pdflatex_rasters), start=1
     ):
+        for side, raster in (("latexd", latexd), ("pdflatex", pdflatex)):
+            if raster is not None:
+                ink[side].append(ink_pixel_count(raster, ink_threshold))
         # Still decode unmatched tail pages so malformed output fails the run.
         if latexd is None or pdflatex is None:
             continue
@@ -376,6 +398,11 @@ def _compare_pdf_rasters(
         comparison["text"] = text_overlap_metrics(
             normalized_pdf_tokens(latexd_pdf), normalized_pdf_tokens(pdflatex_pdf)
         )
+    if page_checks:
+        comparison["page_checks"] = check_pages(ink, {
+            "latexd": _text_overflow(latexd_pdf, latexd_page_count),
+            "pdflatex": _text_overflow(pdflatex_pdf, pdflatex_page_count),
+        })
     return comparison
 
 

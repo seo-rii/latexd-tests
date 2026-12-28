@@ -16,6 +16,7 @@ from pathlib import Path
 from manifest import FINDINGS, read_manifest, select_cases, select_shard
 from oracle_details import METHOD as ORACLE_DETAILS, first_page_raster, text_regions
 from page_alignment import METHOD
+from page_checks import METHOD as PAGE_CHECKS
 from pdf_diff import compare_pdfs, evaluate_pdf_comparison
 
 
@@ -153,7 +154,7 @@ def evaluate_case_fidelity(
     render_mode = classify_render_mode(artifact_paths["internal_document_ir"])
     comparison = compare_pdfs(
         artifact_paths["internal_pdf"], artifact_paths["oracle_pdf"],
-        raster_dpi=raster_dpi, page_alignment=True,
+        raster_dpi=raster_dpi, page_alignment=True, page_checks=True,
     )
     thresholds = {
         field: case[field] for field in FIDELITY_THRESHOLD_FIELDS if field in case
@@ -283,7 +284,7 @@ def main() -> None:
     latexd = args.latexd.resolve()
     if not (latexd / "Cargo.toml").is_file():
         raise SystemExit(f"latexd checkout not found: {latexd}")
-    for program in ("pdftotext", "pdfinfo", "pdftoppm"):
+    for program in ("pdftotext", "pdfinfo", "pdftoppm", "pdftohtml"):
         if shutil.which(program) is None:
             raise SystemExit(f"required Poppler program is missing: {program}")
 
@@ -299,6 +300,7 @@ def main() -> None:
         "memory_limit_mib": args.memory_limit_mib if sys.platform != "win32" else None,
         "raster_dpi": args.raster_dpi,
         "page_alignment": METHOD,
+        "page_checks": PAGE_CHECKS,
         "oracle_details": ORACLE_DETAILS,
     }
     args.report_dir.mkdir(parents=True, exist_ok=True)
