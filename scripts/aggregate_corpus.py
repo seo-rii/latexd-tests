@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import statistics
+from collections import Counter
 from pathlib import Path
 
 from manifest import FINDINGS, RENDER_MODES, read_manifest, select_cases, select_shard
@@ -195,8 +196,19 @@ def totals(rows: list[dict]) -> dict:
     return result
 
 
+def without_papers(result: dict) -> dict:
+    """Publish a holdout as totals. Even a small group could point to one paper."""
+    findings = Counter(name for row in result["cases"] for name in row["metric_findings"])
+    return {
+        **result, "purpose": "holdout", "findings": dict(sorted(findings.items())),
+        "by_render_mode": {}, "cases": [],
+    }
+
+
 def aggregate(manifest: dict, tier: str, shards: list[dict], rechecks: list[dict]) -> dict:
     """A recheck can annotate a complete run, never fill a missing shard."""
+    holdout = manifest.get("purpose") == "holdout"
+    require(not (holdout and rechecks), "holdout papers are not rechecked one by one")
     cases = select_cases(manifest, tier, set())
     digest = manifest_digest(manifest)
     require(bool(shards), "no shards supplied")
@@ -243,7 +255,7 @@ def aggregate(manifest: dict, tier: str, shards: list[dict], rechecks: list[dict
             require(bool(ordered[i]["metric_findings"]), "recheck of a clean case")
             rows[i] = checked_case(cases[i], report, repeat["run"])
             history.append({"initial": ordered[i], "recheck": rows[i]})
-    return {
+    result = {
         "schema_version": 1,
         "tier": tier,
         "manifest_sha256": digest,
@@ -262,11 +274,12 @@ def aggregate(manifest: dict, tier: str, shards: list[dict], rechecks: list[dict
         "cases": rows,
         "rechecks": history,
     }
+    return without_papers(result) if holdout else result
 
 
 def markdown(result: dict) -> str:
     lines = [
-        f"## Licensed corpus ({result['tier']})",
+        f"## {'Holdout' if result.get('purpose') == 'holdout' else 'Licensed'} corpus ({result['tier']})",
         "",
         f"Initial latexd commit `{result['initial_latexd_revision']}`",
         "",
@@ -300,6 +313,8 @@ def markdown(result: dict) -> str:
                 f"| {data['unpaired_pdflatex_pages']} | {score} |"
             )
         lines.extend(["", "Page totals and medians cover scored PDFs only. Gates use the original page indices.", ""])
+    for name, count in result.get("findings", {}).items():
+        lines.append(f"- {count} with {name}")
     for change in result["rechecks"]:
         updated = change["recheck"]
         lines.append(f"- Rechecked {updated['arxiv_id']}{updated['version']} at `{updated['latexd_revision']}`")

@@ -1,24 +1,29 @@
 from __future__ import annotations
 
 import io
+import json
+import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "tests")]
 
 import draw_holdout  # noqa: E402
+import run_holdout  # noqa: E402
+from aggregate_corpus import aggregate, markdown  # noqa: E402
 from draw_holdout import (  # noqa: E402
     MAX_ATTEMPTS, STRATA, Arxiv, belongs, draw, draw_place, months, places,
     query_url, read_feed,
 )
 from manifest import ManifestError, read_manifest, validate_manifest  # noqa: E402
-from run_suite import DEFAULT_MANIFEST  # noqa: E402
+from run_suite import DEFAULT_MANIFEST, manifest_digest  # noqa: E402
+from test_corpus_coverage import measured  # noqa: E402
 
 
 FEED = """<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/"
@@ -181,6 +186,114 @@ class HoldoutDrawTests(unittest.TestCase):
                 ):
                     draw_holdout.main()
                 self.assertIn(message, errors.getvalue())
+
+
+class HoldoutReportTests(unittest.TestCase):
+    def setUp(self):
+        self.manifest = as_holdout()
+        self.shard = {
+            "schema_version": 1, "shard_index": 0, "shard_count": 1,
+            "cases": [measured(case) for case in self.manifest["cases"]],
+            "run": {
+                "tier": "full", "latexd_revision": "a" * 40, "suite_revision": "b" * 40,
+                "manifest_sha256": manifest_digest(self.manifest), "raster_dpi": 36,
+                "case_timeout_seconds": 300, "memory_limit_mib": 3072,
+            },
+        }
+        self.shard["cases"][4].update(
+            metric_findings=["build_failed"], unexpected_findings=["build_failed"], pdf_comparison=None,
+        )
+
+    def assert_anonymous(self, text):
+        for case in self.manifest["cases"]:
+            for key in ("arxiv_id", "title", "source_sha256", "pdf_sha256"):
+                self.assertNotIn(case[key], text)
+
+    def test_aggregate_has_totals_and_findings_but_no_papers(self):
+        result = aggregate(self.manifest, "full", [self.shard], [])
+        self.assertEqual(result["cases"], [])
+        self.assertEqual(result["by_render_mode"], {})
+        self.assertEqual(result["findings"], {"build_failed": 1})
+        self.assertEqual((result["summary"]["checked"], result["summary"]["clean"]), (30, 29))
+        report = markdown(result)
+        self.assertIn("## Holdout corpus", report)
+        self.assertIn("1 with build_failed", report)
+        self.assert_anonymous(json.dumps(result) + report)
+        with self.assertRaisesRegex(ValueError, "one by one"):
+            aggregate(self.manifest, "full", [self.shard], [self.shard])
+
+    def run_command(self, suite, render):
+        def execute(command, **options):
+            self.assertIn("run_suite.py", command[1])
+            self.assertIn("--report-only", command)
+            reports = Path(command[command.index("--report-dir") + 1])
+            self.reports = reports
+            return suite(reports, options["stdout"])
+
+        output, errors = io.StringIO(), io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "holdout.json"
+            manifest.write_text(json.dumps(self.manifest), encoding="utf-8")
+            target = Path(directory) / "result.json"
+            argv = [
+                "run_holdout.py", "--latexd", directory, "--latexd-bin", "latexd", "--no-fetch",
+                "--manifest", str(manifest), "--output", str(target), "--samples", "2",
+            ]
+            with (
+                patch.object(sys, "argv", argv), patch("run_holdout.subprocess.run", side_effect=execute),
+                patch("run_holdout.run_cold_renderer", side_effect=render),
+                redirect_stdout(output), redirect_stderr(errors),
+            ):
+                try:
+                    run_holdout.main()
+                except SystemExit as error:
+                    self.assertTrue(error.code)
+            result = json.loads(target.read_text(encoding="utf-8")) if target.exists() else None
+        self.assertFalse(self.reports.exists())
+        return result, output.getvalue(), errors.getvalue()
+
+    def test_command_publishes_totals_and_removes_everything_else(self):
+        calls = []
+
+        def suite(reports, log):
+            log.write(b"running isolated oracle case " + self.manifest["cases"][0]["arxiv_id"].encode())
+            (reports / "summary.json").write_text(json.dumps(self.shard), encoding="utf-8")
+            return subprocess.CompletedProcess([], 0)
+
+        def render(renderer, binary, source, toplevel, name, timeout):
+            calls.append(name)
+            index = int(name.removeprefix("holdout-"))
+            if index == 4:
+                print(self.manifest["cases"][4]["arxiv_id"], file=sys.stderr)
+                raise RuntimeError(f"failed for {name}")
+            # The slow first run must not count.
+            return (9000.0 if calls.count(name) == 1 else 100.0 + index, 1)
+
+        result, output, errors = self.run_command(suite, render)
+        self.assert_anonymous(json.dumps(result) + output + errors)
+        self.assertEqual(result["findings"], {"build_failed": 1})
+        self.assertEqual(result["latency"], {
+            "metric": "render_ir_process_ms", "samples_per_paper": 2, "papers": 30, "failed": 1,
+            "p50_ms": 115.0, "p95_ms": 128.0,
+        })
+        self.assertIn("29 of 30 papers", output)
+
+    def test_harness_error_shows_only_its_last_line(self):
+        def suite(reports, log):
+            log.write(b"paper fidelity: jaccard=0.1\nValueError: oracle is missing\n\n")
+            return subprocess.CompletedProcess([], 1)
+
+        result, output, errors = self.run_command(suite, None)
+        self.assertIsNone(result)
+        self.assertIn("oracle is missing", errors)
+        self.assertNotIn("jaccard", output + errors)
+
+    def test_development_corpus_cannot_use_the_holdout_command(self):
+        errors = io.StringIO()
+        argv = ["run_holdout.py", "--latexd", ".", "--no-fetch", "--manifest", str(DEFAULT_MANIFEST)]
+        with patch.object(sys, "argv", argv), redirect_stderr(errors), self.assertRaises(SystemExit):
+            run_holdout.main()
+        self.assertIn("only runs a holdout", errors.getvalue())
 
 
 if __name__ == "__main__":
