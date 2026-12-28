@@ -178,10 +178,15 @@ class CorpusCoverageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing PDF comparison"):
                 self.merge()
 
+    def allow(self, *findings):
+        """Review findings of the first paper, whatever the committed manifest allows."""
+        self.cases[0]["allowed_findings"] = list(findings)
+        for shard in self.shards:
+            shard["run"]["manifest_sha256"] = manifest_digest(self.manifest)
+
     def test_known_only_and_unmatched_pages_do_not_count_as_clean_or_exact(self):
-        row = next(
-            row for shard in self.shards for row in shard["cases"] if row["arxiv_id"] == "1303.3997"
-        )
+        self.allow("first_page_raster_gross_failure")
+        row = self.first
         row.update(metric_findings=["first_page_raster_gross_failure"], oracle_page_count=3)
         comparison = row["pdf_comparison"]
         comparison["page_count"].update(pdflatex=3, absolute_delta=1)
