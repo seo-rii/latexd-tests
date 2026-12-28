@@ -17,7 +17,10 @@ sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "tests")]
 import calibrate_fidelity  # noqa: E402
 from aggregate_corpus import aggregate  # noqa: E402
 from calibrate_fidelity import calibrate  # noqa: E402
-from manifest import read_manifest, select_cases, validate_manifest  # noqa: E402
+from manifest import (  # noqa: E402
+    OPTIONAL_FIDELITY_THRESHOLDS, read_manifest, select_cases, validate_manifest,
+)
+from refresh_licensed_manifest import DEFAULT_CASE_CONTRACT  # noqa: E402
 from run_suite import DEFAULT_MANIFEST, manifest_digest  # noqa: E402
 from test_corpus_coverage import measured  # noqa: E402
 
@@ -25,8 +28,19 @@ from test_corpus_coverage import measured  # noqa: E402
 class CalibrationTests(unittest.TestCase):
     def setUp(self):
         self.manifest = read_manifest(DEFAULT_MANIFEST)
-        self.before = copy.deepcopy(self.manifest)
         self.cases = {case["arxiv_id"]: case for case in self.manifest["cases"]}
+        # The floors of the repository change with each calibration. Fix the
+        # two papers that the tests look at.
+        self.discovery = "1312.6114"
+        self.cases[self.discovery].update(DEFAULT_CASE_CONTRACT)
+        for field in (*OPTIONAL_FIDELITY_THRESHOLDS, "expected_render_mode", "allowed_findings"):
+            self.cases[self.discovery].pop(field, None)
+        self.cases["1406.2661"].update(
+            fidelity_profile="calibrated", max_page_count_delta=3, min_pdflatex_unique_token_coverage=0.92,
+            min_latexd_unique_token_coverage=0.92, min_unique_token_jaccard=0.88, min_page_ink_iou=0.08,
+            min_mean_page_ink_iou=0.14,
+        )
+        self.before = copy.deepcopy(self.manifest)
         cases = select_cases(self.manifest, "full", set())
         shard = {
             "schema_version": 1, "shard_index": 0, "shard_count": 1,
@@ -39,10 +53,6 @@ class CalibrationTests(unittest.TestCase):
         }
         # Start from the real aggregator, so that a renamed metric fails here.
         self.runs = [aggregate(self.manifest, "full", [shard], []) for _ in range(2)]
-        self.discovery = next(
-            c["arxiv_id"] for c in cases
-            if c["fidelity_profile"] == "discovery" and "allowed_findings" not in c
-        )
 
     def row(self, run, name):
         return next(row for row in self.runs[run]["cases"] if row["arxiv_id"] == name)
@@ -149,9 +159,10 @@ class CalibrationTests(unittest.TestCase):
                 self.assertEqual(self.manifest, self.before)
 
     def test_reviewed_limitations_get_floors_but_stay_discovery_cases(self):
-        name = next(key for key, case in self.cases.items() if case.get("allowed_findings"))
-        allowed = self.cases[name]["allowed_findings"]
+        name, allowed = self.discovery, ["first_page_raster_gross_failure"]
+        self.cases[name]["allowed_findings"] = allowed
         for run in (0, 1):
+            self.runs[run]["manifest_sha256"] = manifest_digest(self.manifest)
             self.row(run, name)["metric_findings"] = list(allowed)
         summary = self.calibrate()
         self.assertIn(name, summary["still_discovery"])

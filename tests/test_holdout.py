@@ -21,7 +21,10 @@ from draw_holdout import (  # noqa: E402
     MAX_ATTEMPTS, STRATA, Arxiv, belongs, draw, draw_place, months, places,
     query_url, read_feed,
 )
-from manifest import ManifestError, read_manifest, validate_manifest  # noqa: E402
+from manifest import (  # noqa: E402
+    OPTIONAL_FIDELITY_THRESHOLDS, ManifestError, read_manifest, validate_manifest,
+)
+from refresh_licensed_manifest import DEFAULT_CASE_CONTRACT  # noqa: E402
 from run_suite import DEFAULT_MANIFEST, manifest_digest  # noqa: E402
 from test_corpus_coverage import measured  # noqa: E402
 
@@ -36,11 +39,12 @@ ENTRY = """<entry><id>http://arxiv.org/abs/{id}</id><category term="cs.DM"/>
 def as_holdout(count: int = 30) -> dict:
     """Turn development papers into a holdout with one uniform contract."""
     manifest = read_manifest(DEFAULT_MANIFEST)
-    cases = [case for case in manifest["cases"] if case["fidelity_profile"] == "discovery"][:count]
+    cases = manifest["cases"][:count]
     fields: dict[str, int] = {}
     for case in cases:
-        case.pop("allowed_findings", None)
-        case["ci_tier"] = "full"
+        for field in (*OPTIONAL_FIDELITY_THRESHOLDS, "expected_render_mode", "allowed_findings"):
+            case.pop(field, None)
+        case.update(DEFAULT_CASE_CONTRACT, ci_tier="full")
         fields[case["field"]] = fields.get(case["field"], 0) + 1
     return {
         **manifest, "purpose": "holdout", "cases": cases,

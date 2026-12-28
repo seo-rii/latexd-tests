@@ -92,9 +92,7 @@ class ManifestTests(unittest.TestCase):
         payload = read_manifest(ROOT / "corpus" / "famous-arxiv-non-cc0.json")
         cases = payload["cases"]
         calibrated = [case for case in cases if case["fidelity_profile"] == "calibrated"]
-        discovery = [case for case in cases if case["fidelity_profile"] == "discovery"]
         self.assertGreaterEqual(len(calibrated), 7)
-        self.assertTrue(discovery)
         self.assertTrue(all("expected_render_mode" in case for case in calibrated))
         self.assertTrue(
             all(
