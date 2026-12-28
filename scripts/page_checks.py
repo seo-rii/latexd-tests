@@ -86,6 +86,7 @@ def page_check_metrics(comparison: dict[str, object]) -> dict[str, object]:
     return {
         "first_page_ink_share": checks["first_page_ink_share"],
         "token_count_ratio": round(text["latexd_token_count"] / reference, 6) if reference else None,
+        "unique_token_coverage": text["pdflatex_unique_token_coverage"],
         **{
             f"extra_{kind}_pages": max(
                 0, len(checks["latexd"][f"{kind}_pages"]) - len(checks["pdflatex"][f"{kind}_pages"])
@@ -98,6 +99,7 @@ def page_check_metrics(comparison: dict[str, object]) -> dict[str, object]:
 
 PAGE_FINDINGS = {
     "blank_page", "sparse_page", "page_overflow", "sparse_first_page", "token_count_ratio_below_budget",
+    "token_coverage_below_budget",
 }
 
 
@@ -113,6 +115,7 @@ def page_check_findings(metrics: dict[str, object], budget: dict[str, object]) -
     for finding, metric, limit in (
         ("sparse_first_page", "first_page_ink_share", "min_first_page_ink_share"),
         ("token_count_ratio_below_budget", "token_count_ratio", "min_token_count_ratio"),
+        ("token_coverage_below_budget", "unique_token_coverage", "min_unique_token_coverage"),
     ):
         value = metrics[metric]
         if limit in budget and value is not None and value < budget[limit]:

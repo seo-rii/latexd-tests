@@ -125,7 +125,7 @@ the reference PDF:
 | --- | --- | ---: | ---: | ---: | ---: |
 | `min_token_count_ratio` | `token_count_ratio_below_budget` | 0.90 | 0.85 | 0.90 | 0.90 |
 | `min_first_page_ink_share` | `sparse_first_page` | 0.35 | 0.35 | 0.50 | 0.50 |
-| `min_pdflatex_unique_token_coverage` | `pdflatex_unique_token_coverage_below_threshold` | 0.80 | 0.85 | 0.80 | 0.85 |
+| `min_unique_token_coverage` | `token_coverage_below_budget` | 0.80 | 0.85 | 0.80 | 0.85 |
 | `max_extra_blank_pages` | `blank_page` | 0 | 0 | 0 | 0 |
 | `max_extra_sparse_pages` | `sparse_page` | 0 | 0 | 0 | 0 |
 | `max_extra_overflow_pages` | `page_overflow` | 0 | 0 | 0 | 0 |
@@ -135,9 +135,11 @@ reference. It finds lost text whose words also occur elsewhere, which the
 unique-token metrics miss. It has no upper limit, so leaked text can hide a
 loss.
 
-A threshold of the paper itself can tighten the class budget but not loosen it.
-A paper that misses a budget needs a reviewed `allowed_findings` entry. A
-manifest without `content_class_budgets` has no page gates. The aggregate
+`token_coverage_below_budget` compares `pdflatex_unique_token_coverage` with the
+class budget. A paper's own `min_pdflatex_unique_token_coverage` is a second gate
+with its own finding, so allowing one of them does not switch off the other. A
+paper that misses a budget needs a reviewed `allowed_findings` entry. A manifest
+without `content_class_budgets` has no page gates. The aggregate
 recomputes every finding from the numbers and prints totals by class.
 
 ### Reviewed findings of these gates
@@ -148,7 +150,7 @@ finding in `allowed_findings`:
 | Finding | Papers |
 | --- | ---: |
 | `page_overflow` | 28 |
-| `pdflatex_unique_token_coverage_below_threshold` | 11 |
+| `token_coverage_below_budget` | 11 |
 | `sparse_page` | 10 |
 | `token_count_ratio_below_budget` | 4 |
 | `sparse_first_page` | 3 |

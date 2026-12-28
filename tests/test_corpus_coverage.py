@@ -287,11 +287,12 @@ class CorpusCoverageTests(unittest.TestCase):
         self.assertEqual(result["cases"][0]["page_checks"], {
             "first_page_ink_share": 0.2, "token_count_ratio": 0.5, "extra_blank_pages": 1,
             "extra_sparse_pages": 0, "extra_overflow_pages": 2, "max_text_overflow_pt": 300,
+            "unique_token_coverage": 1.0,
         })
         totals = result["summary"]["page_checks"]
         self.assertEqual((totals["papers"], totals["papers_with_extra_overflow_pages"]), (100, 1))
         self.assertEqual((totals["extra_blank_pages"], totals["min_token_count_ratio"]), (1, 0.5))
-        self.assertIn("| Initial | 100 | 1 in 1 | 0 in 0 | 2 in 1 | 0.200 | 0.500 |", markdown(result))
+        self.assertIn("| Initial | 100 | 1 in 1 | 0 in 0 | 2 in 1 | 0.200 | 0.500 | 1.000 |", markdown(result))
         # A finding that the numbers do not support is rejected too.
         findings = sorted([*findings, "sparse_page"])
         self.first.update(metric_findings=findings, unexpected_findings=findings)
@@ -311,17 +312,24 @@ class CorpusCoverageTests(unittest.TestCase):
             f"| {name} | {len(papers)} | {len(papers) - 1} | {len(papers) - 1} | 0 | 1 |", markdown(result)
         )
 
-    def test_class_coverage_budget_applies_to_a_paper_without_its_own_threshold(self):
-        case = self.cases[1]
-        case.pop("min_pdflatex_unique_token_coverage", None)
-        self.update_digest()
-        budget = self.manifest["content_class_budgets"][case["content_class"]]
-        row = self.shards[1]["cases"][0]
-        row["pdf_comparison"]["text"]["pdflatex_unique_token_coverage"] = round(
-            budget["min_pdflatex_unique_token_coverage"] - 0.01, 6
-        )
+    def test_allowing_the_class_coverage_finding_keeps_the_floor_of_the_paper(self):
+        case = self.cases[0]
+        case["min_pdflatex_unique_token_coverage"] = 0.6
+        self.allow("token_coverage_below_budget")
+        text = self.first["pdf_comparison"]["text"]
+        text["pdflatex_unique_token_coverage"] = 0.65
+        with self.assertRaisesRegex(ValueError, "contradict the budget"):
+            self.merge()
+        self.first["metric_findings"] = ["token_coverage_below_budget"]
+        self.assertEqual(self.merge()["summary"]["known_only"], 1)
+        text["pdflatex_unique_token_coverage"] = 0.55
         with self.assertRaisesRegex(ValueError, "missing comparison findings"):
             self.merge()
+        floor = "pdflatex_unique_token_coverage_below_threshold"
+        self.first.update(
+            metric_findings=[floor, "token_coverage_below_budget"], unexpected_findings=[floor]
+        )
+        self.assertEqual(self.merge()["summary"]["unexpected"], 1)
 
     def test_class_budgets_cannot_be_skipped_by_leaving_the_page_checks_out(self):
         for shard in self.shards:

@@ -35,7 +35,7 @@ CONTENT_CLASSES = ("text_heavy", "figure_heavy", "math_heavy", "bibliography_hea
 CLASS_BUDGET_RATIOS = (
     "min_token_count_ratio",
     "min_first_page_ink_share",
-    "min_pdflatex_unique_token_coverage",
+    "min_unique_token_coverage",
 )
 CLASS_BUDGET_COUNTS = (
     "max_extra_blank_pages",
@@ -76,6 +76,7 @@ FINDINGS = {
     "sparse_page",
     "page_overflow",
     "token_count_ratio_below_budget",
+    "token_coverage_below_budget",
 }
 
 
@@ -281,16 +282,12 @@ def validate_manifest(payload: object) -> None:
 
 
 def case_budget(payload: dict[str, object], case: dict[str, object]) -> dict[str, object]:
-    """Return the budget of the paper's class. A threshold of the paper can only be stricter."""
+    """Return the budget of the paper's class. The paper's own thresholds are separate gates."""
     budgets = payload.get("content_class_budgets")
     if budgets is None:
         return {}
     assert isinstance(budgets, dict)
-    budget = budgets[case["content_class"]]
-    return {
-        field: max(value, case.get(field) or 0) if field in CLASS_BUDGET_RATIOS else value
-        for field, value in budget.items()
-    }
+    return budgets[case["content_class"]]
 
 
 def select_cases(payload: dict[str, object], tier: str, selected_ids: set[str]) -> list[dict[str, object]]:

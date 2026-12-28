@@ -101,6 +101,7 @@ def checked_page_metrics(comparison: dict, actual: int, reference: int) -> dict:
         )
     counts = [comparison["text"][f"{side}_token_count"] for side in SIDES]
     require(all(type(value) is int and value >= 0 for value in counts), "invalid token count")
+    ratio(comparison["text"]["pdflatex_unique_token_coverage"])
     return page_check_metrics(comparison)
 
 
@@ -198,7 +199,7 @@ def checked_case(case: dict, report: dict, run: dict, budget: dict) -> dict:
         and raster["mean_ink_iou_including_unmatched"] == penalized,
         f"{name}: inconsistent raster metrics",
     )
-    gates = set(evaluate_pdf_comparison(comparison, {**case, **budget}))
+    gates = set(evaluate_pdf_comparison(comparison, case))
     if "page_count_delta_exceeded" in gates:
         gates.remove("page_count_delta_exceeded")
         gates.add("page_count_out_of_tolerance")
@@ -246,7 +247,7 @@ def page_check_totals(entries: list[dict]) -> dict:
         counts = [entry[f"extra_{kind}_pages"] for entry in entries]
         result[f"papers_with_extra_{kind}_pages"] = sum(count > 0 for count in counts)
         result[f"extra_{kind}_pages"] = sum(counts)
-    for key in ("first_page_ink_share", "token_count_ratio"):
+    for key in ("first_page_ink_share", "token_count_ratio", "unique_token_coverage"):
         result[f"min_{key}"] = min((e[key] for e in entries if e[key] is not None), default=None)
     return result
 
@@ -405,15 +406,17 @@ def page_check_markdown(scopes: dict) -> list[str]:
         "### Page checks",
         "",
         "| Scope | Papers | Extra blank pages | Extra sparse pages | Extra pages with cut-off text "
-        "| Lowest first-page ink share | Lowest token count ratio |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Lowest first-page ink share | Lowest token count ratio | Lowest token coverage |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for label, entry in scopes.items():
         data = entry["page_checks"]
         counts = [
             f"{data[f'extra_{kind}_pages']} in {data[f'papers_with_extra_{kind}_pages']}" for kind in PAGE_KINDS
         ]
-        lowest = [data["min_first_page_ink_share"], data["min_token_count_ratio"]]
+        lowest = [
+            data[f"min_{key}"] for key in ("first_page_ink_share", "token_count_ratio", "unique_token_coverage")
+        ]
         cells = counts + ["n/a" if value is None else f"{value:.3f}" for value in lowest]
         lines.append(f"| {label} | {data['papers']} | " + " | ".join(cells) + " |")
     return [*lines, "", "Page counts are pages more than the oracle has, followed by the number of papers.", ""]

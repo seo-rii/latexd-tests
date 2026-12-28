@@ -87,15 +87,18 @@ class PageCheckTests(unittest.TestCase):
     def test_metrics_compare_with_the_reference(self) -> None:
         comparison = {
             "page_checks": ink_checks([50, 0, 0, 5, 50], [100, 0, 100]),
-            "text": {"latexd_token_count": 30, "pdflatex_token_count": 40},
+            "text": {
+                "latexd_token_count": 30, "pdflatex_token_count": 40, "pdflatex_unique_token_coverage": 0.6,
+            },
         }
         self.assertEqual(page_check_metrics(comparison), {
             "first_page_ink_share": 0.5, "token_count_ratio": 0.75, "extra_blank_pages": 1,
             "extra_sparse_pages": 1, "extra_overflow_pages": 0, "max_text_overflow_pt": 0,
+            "unique_token_coverage": 0.6,
         })
         comparison = {
             "page_checks": ink_checks([50], [0]),
-            "text": {"latexd_token_count": 30, "pdflatex_token_count": 0},
+            "text": {"latexd_token_count": 30, "pdflatex_token_count": 0, "pdflatex_unique_token_coverage": 0.0},
         }
         metrics = page_check_metrics(comparison)
         self.assertIsNone(metrics["first_page_ink_share"])
@@ -147,7 +150,7 @@ class PageCheckTests(unittest.TestCase):
     def test_harness_reports_each_defect_as_its_own_finding(self) -> None:
         budget = {
             "min_token_count_ratio": 0.8, "min_first_page_ink_share": 0.3,
-            "min_pdflatex_unique_token_coverage": 0.5, "max_extra_blank_pages": 0,
+            "min_unique_token_coverage": 0.5, "max_extra_blank_pages": 0,
             "max_extra_sparse_pages": 0, "max_extra_overflow_pages": 0,
         }
         off_page = FULL_PAGE + "\n" + text(150, 5, "a line that leaves the page")
@@ -158,6 +161,7 @@ class PageCheckTests(unittest.TestCase):
             ("sparse_first_page",): [text(20, 100, "alone"), *[FULL_PAGE] * 4],
             ("page_overflow",): [FULL_PAGE, off_page, FULL_PAGE, FULL_PAGE],
             ("token_count_ratio_below_budget",): [FULL_PAGE] * 3,
+            ("token_coverage_below_budget",): [FULL_PAGE.replace("s", "z").replace("o", "q")] * 4,
         }
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -172,7 +176,7 @@ class PageCheckTests(unittest.TestCase):
                     write_pdf(root / "latexd.pdf", pages)
                     result = evaluate_case_fidelity({}, report, raster_dpi=36, budget=budget)
                     self.assertEqual(result["metric_findings"], list(expected))
-                    self.assertEqual(result["pdf_comparison"]["thresholds"], budget)
+                    self.assertEqual(result["pdf_comparison"]["class_budget"], budget)
                     self.assertEqual(
                         evaluate_case_fidelity({}, report, raster_dpi=36)["metric_findings"], []
                     )

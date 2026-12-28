@@ -26,7 +26,7 @@
     "text_heavy": {
       "min_token_count_ratio": 0.9,
       "min_first_page_ink_share": 0.35,
-      "min_pdflatex_unique_token_coverage": 0.8,
+      "min_unique_token_coverage": 0.8,
       "max_extra_blank_pages": 0,
       "max_extra_sparse_pages": 0,
       "max_extra_overflow_pages": 0
@@ -34,7 +34,7 @@
     "figure_heavy": {
       "min_token_count_ratio": 0.85,
       "min_first_page_ink_share": 0.35,
-      "min_pdflatex_unique_token_coverage": 0.85,
+      "min_unique_token_coverage": 0.85,
       "max_extra_blank_pages": 0,
       "max_extra_sparse_pages": 0,
       "max_extra_overflow_pages": 0
@@ -42,7 +42,7 @@
     "math_heavy": {
       "min_token_count_ratio": 0.9,
       "min_first_page_ink_share": 0.5,
-      "min_pdflatex_unique_token_coverage": 0.8,
+      "min_unique_token_coverage": 0.8,
       "max_extra_blank_pages": 0,
       "max_extra_sparse_pages": 0,
       "max_extra_overflow_pages": 0
@@ -50,7 +50,7 @@
     "bibliography_heavy": {
       "min_token_count_ratio": 0.9,
       "min_first_page_ink_share": 0.5,
-      "min_pdflatex_unique_token_coverage": 0.85,
+      "min_unique_token_coverage": 0.85,
       "max_extra_blank_pages": 0,
       "max_extra_sparse_pages": 0,
       "max_extra_overflow_pages": 0
@@ -391,7 +391,7 @@
       "pdf_sha256": "54bcd2dd05dc618849e8a94d8b88fe3eeb37f80e96e200600d38f1f733931678",
       "allowed_findings": [
         "page_overflow",
-        "pdflatex_unique_token_coverage_below_threshold"
+        "token_coverage_below_budget"
       ]
     },
     {
@@ -1221,7 +1221,7 @@
       "pdf_sha256": "c11181ffbb6938d80317fb7ae0463d97f69be9a92a81f3a49cdc8f5b6c971f60",
       "allowed_findings": [
         "page_overflow",
-        "pdflatex_unique_token_coverage_below_threshold"
+        "token_coverage_below_budget"
       ]
     },
     {
@@ -1395,9 +1395,9 @@
       "source_sha256": "f4d0ca4e9ac9fb72afdc9440c1a324def861dbc9c40893535c51ffe066c0354b",
       "pdf_sha256": "e00cbd6601586401cad761b8accd3172b34131a55a0e471ec35e1293b02f932c",
       "allowed_findings": [
-        "pdflatex_unique_token_coverage_below_threshold",
         "sparse_page",
-        "token_count_ratio_below_budget"
+        "token_count_ratio_below_budget",
+        "token_coverage_below_budget"
       ]
     },
     {
@@ -1574,7 +1574,7 @@
       "pdf_sha256": "e038215492b06a5f79bab24098c0004c75b0588f99724d8ea2345a6ece0bd53b",
       "allowed_findings": [
         "first_page_raster_gross_failure",
-        "pdflatex_unique_token_coverage_below_threshold"
+        "token_coverage_below_budget"
       ]
     },
     {
@@ -1670,7 +1670,7 @@
       "pdf_sha256": "affd1a901d7a64229904529573f2d7415603f376d42fc44f2b711f8bd4a85ccc",
       "allowed_findings": [
         "page_overflow",
-        "pdflatex_unique_token_coverage_below_threshold"
+        "token_coverage_below_budget"
       ]
     },
     {
@@ -1696,7 +1696,7 @@
       "source_sha256": "8ef0dc3e0bcdaa2021d4417546db59eb253be848ed8ea468fd06c893691053a9",
       "pdf_sha256": "511bb6291782619c7eac6c8fc8461eb5aa5345727a1914656bb41bc0b5b604bb",
       "allowed_findings": [
-        "pdflatex_unique_token_coverage_below_threshold"
+        "token_coverage_below_budget"
       ]
     },
     {
@@ -1768,8 +1768,8 @@
       "source_sha256": "65d4e7827e9858370dbb18a627f4edb946a66c587563537a28c18c8187d3514f",
       "pdf_sha256": "fcb3a589dac493d3cadbe1d067261b242a79ab745b9ef926bd5369c9beed9f8a",
       "allowed_findings": [
-        "pdflatex_unique_token_coverage_below_threshold",
-        "token_count_ratio_below_budget"
+        "token_count_ratio_below_budget",
+        "token_coverage_below_budget"
       ]
     },
     {
@@ -1841,7 +1841,7 @@
       "source_sha256": "47104a4b53bd50f817774bfc914010c827e9b90f7220f3e6f25524bfd7d650fe",
       "pdf_sha256": "047bdb7dccf1630777debd63d04f1bc0eda24255b33d6c4d43ccb2fee5497619",
       "allowed_findings": [
-        "pdflatex_unique_token_coverage_below_threshold"
+        "token_coverage_below_budget"
       ]
     },
     {
@@ -2035,7 +2035,7 @@
       "pdf_sha256": "3515e4538c6dde0ca7e2cf441a063f8be3e0aab0b815c2726cef4747276c2951",
       "allowed_findings": [
         "page_overflow",
-        "pdflatex_unique_token_coverage_below_threshold"
+        "token_coverage_below_budget"
       ]
     },
     {
@@ -2380,7 +2380,7 @@
       "pdf_sha256": "6b6cc2f0fd3daa1da42506f42f05fe88425880b2806f864ceaab85fc606ab5c9",
       "allowed_findings": [
         "page_overflow",
-        "pdflatex_unique_token_coverage_below_threshold"
+        "token_coverage_below_budget"
       ]
     },
     {
@@ -2476,7 +2476,7 @@
       "pdf_sha256": "dafaefd9a25e45d72575b35e40cbe13c06fcf4bfcd065966f7acc927f9a4ad32",
       "allowed_findings": [
         "page_overflow",
-        "pdflatex_unique_token_coverage_below_threshold"
+        "token_coverage_below_budget"
       ]
     },
     {

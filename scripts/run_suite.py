@@ -160,10 +160,11 @@ def evaluate_case_fidelity(
     )
     thresholds = {
         field: case[field] for field in FIDELITY_THRESHOLD_FIELDS if field in case
-    } | (budget or {})
+    }
     comparison_findings = evaluate_pdf_comparison(comparison, thresholds)
     if budget:
         comparison_findings += page_check_findings(page_check_metrics(comparison), budget)
+        comparison["class_budget"] = budget
     comparison["thresholds"] = thresholds
     comparison["findings"] = comparison_findings
 

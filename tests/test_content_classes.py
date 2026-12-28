@@ -24,6 +24,7 @@ from manifest import (  # noqa: E402
     CLASS_BUDGET_COUNTS,
     CLASS_BUDGET_RATIOS,
     CONTENT_CLASSES,
+    OPTIONAL_FIDELITY_THRESHOLDS,
     ManifestError,
     case_budget,
     read_manifest,
@@ -117,23 +118,23 @@ class ClassBudgetTests(unittest.TestCase):
         with self.assertRaisesRegex(ManifestError, "content_class"):
             validate_manifest(self.payload)
 
-    def test_a_paper_can_tighten_the_class_budget_but_not_loosen_it(self) -> None:
+    def test_thresholds_of_a_paper_do_not_change_its_class_budget(self) -> None:
         case = self.payload["cases"][0]
-        field = "min_pdflatex_unique_token_coverage"
-        budget = self.payload["content_class_budgets"][case["content_class"]]
-        for own, expected in ((0.99, 0.99), (0.01, budget[field]), (None, budget[field])):
-            case[field] = own  # The schema reads null as no threshold.
-            with self.subTest(own=own):
-                self.assertEqual(case_budget(self.payload, case), {**budget, field: expected})
+        budget = dict(self.payload["content_class_budgets"][case["content_class"]])
+        for field in CLASS_BUDGET_RATIOS:
+            self.assertNotIn(field, OPTIONAL_FIDELITY_THRESHOLDS)
+            case[field] = 0.01
+        self.assertEqual(case_budget(self.payload, case), budget)
 
     def test_each_page_budget_has_its_own_finding(self) -> None:
         budget = {
-            "min_token_count_ratio": 0.8, "min_first_page_ink_share": 0.3,
+            "min_token_count_ratio": 0.8, "min_first_page_ink_share": 0.3, "min_unique_token_coverage": 0.7,
             **dict.fromkeys(CLASS_BUDGET_COUNTS, 1),
         }
         good = {
             "first_page_ink_share": 0.3, "token_count_ratio": 0.8, "extra_blank_pages": 1,
             "extra_sparse_pages": 1, "extra_overflow_pages": 1, "max_text_overflow_pt": 900,
+            "unique_token_coverage": 0.7,
         }
         self.assertEqual(page_check_findings(good, budget), [])
         found = set()
@@ -143,6 +144,7 @@ class ClassBudgetTests(unittest.TestCase):
             ({"extra_overflow_pages": 2}, "page_overflow"),
             ({"first_page_ink_share": 0.29}, "sparse_first_page"),
             ({"token_count_ratio": 0.79}, "token_count_ratio_below_budget"),
+            ({"unique_token_coverage": 0.69}, "token_coverage_below_budget"),
         ):
             self.assertEqual(page_check_findings({**good, **change}, budget), [finding])
             self.assertEqual(page_check_findings({**good, **change}, {}), [])
