@@ -1,4 +1,4 @@
-// One Chromium instance per run. Each project gets a new offline context.
+// One Chromium instance per worker. Each project gets a new offline context.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -10,6 +10,10 @@ import { gunzipSync } from "node:zlib";
 const viewport = { width: 1440, height: 1000 };
 const selector = '[aria-label="WebAssembly document preview"]';
 const cache = new Map();
+
+function disconnected() {
+  console.log(JSON.stringify({ event: "disconnected" }));
+}
 
 async function viewerBase({ build, url }) {
   if (build) {
@@ -56,6 +60,7 @@ async function openViewer(context, base, boot = false, build = null) {
     return asset ? route.fulfill(asset) : route.abort();
   });
   const page = await context.newPage();
+  page.once("crash", disconnected);
   await page.goto(base, { waitUntil: "domcontentloaded" });
   await page.locator('[data-build-revision="1"] .display-list-page').first().waitFor();
   return page;
@@ -138,6 +143,7 @@ async function inspect(browser, base, { folder, entry }) {
     const selected = await from.count() ? from : page.getByRole("combobox", { name: "LaTeX file" });
     result.automatic = await selected.inputValue() === entry;
     if (!result.automatic) {
+      console.log(JSON.stringify({ event: "manual" }));
       const revision = Number(await preview.getAttribute("data-build-revision"));
       previous = await link.getAttribute("href");
       await from.selectOption(entry, { timeout: 5000 });
@@ -179,12 +185,14 @@ async function main() {
   if (existsSync(local)) process.env.PLAYWRIGHT_BROWSERS_PATH ??= local;
   const { chromium } = createRequire(path.join(config.viewer, "package.json"))("@playwright/test");
   const browser = await chromium.launch();
+  browser.once("disconnected", disconnected);
   try {
     console.log(JSON.stringify(await boot(browser, base, config.build)));
     for await (const line of lines) {
       console.log(JSON.stringify(await inspect(browser, base, JSON.parse(line))));
     }
   } finally {
+    browser.off("disconnected", disconnected);
     await browser.close();
   }
 }

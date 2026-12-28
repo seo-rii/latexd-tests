@@ -137,8 +137,19 @@ the gate catches lost successes, lost automatic selections and changed failure
 stages or classes per project. Use `--strict` to also fail on unchanged failures.
 Add `--require-automatic` to fail when any entry needs manual selection, even
 if the retry produces a PDF. Combine both flags to require a fully automatic
-build of every selected project. The report is updated after each project. Interrupted runs with fewer rows than
-`selected` cannot be used as baselines.
+build of every selected project. The report is updated after each project.
+Interrupted runs with fewer rows than `selected` cannot be used as baselines.
+
+Python allows 90 seconds for worker startup. A separate `--case-timeout`
+defaults to 180 seconds for each automatic entry attempt, including opening
+and closing its browser context. If the viewer needs a manual entry change,
+that attempt gets one fresh window. The parent process enforces these limits
+even when Chromium stops responding. A stalled worker records `worker/timeout`,
+and an unexpected exit or renderer crash records `worker/worker_exit`.
+The failed project stays in the report. Before the next project the runner
+starts a clean worker and verifies the original WASI digest, Chromium version
+and viewport. Startup failures, changed builds and invalid replies stop the
+run without overwriting the last valid report.
 
 Set `LATEXD_BROWSER_VIEWER=../latexd/web/apps/viewer` when running
 `python3 -m unittest discover -s tests` to exercise the local build with

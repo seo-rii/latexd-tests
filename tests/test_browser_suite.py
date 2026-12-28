@@ -3,11 +3,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 
@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from run_browser_suite import (  # noqa: E402
-    DEFAULT_MANIFEST, WORKER, case_metrics, compare, exchange, failed, manifest_digest, measure,
-    read_manifest, select_projects,
+    CASE_TIMEOUT, DEFAULT_MANIFEST, case_metrics, compare, failed, inspect_project, manifest_digest,
+    measure, read_manifest, run, select_projects, start_worker, stop_worker,
 )
 
 
@@ -128,7 +128,8 @@ class BrowserSuiteTests(unittest.TestCase):
             archive.parent.mkdir()
             archive.write_bytes(source)
 
-            def observe(_, payload):
+            def observe(_, payload, timeout):
+                self.assertEqual(timeout, CASE_TIMEOUT)
                 project_dir = Path(payload["folder"])
                 self.assertEqual(list(project_dir.iterdir()), [project_dir / "main.tex"])
                 self.assertEqual((project_dir / payload["entry"]).read_bytes(), source)
@@ -146,28 +147,115 @@ class BrowserSuiteTests(unittest.TestCase):
     def test_local_viewer_imports_owned_fixtures_and_rejects_a_stale_preview(self):
         viewer = Path(os.environ["LATEXD_BROWSER_VIEWER"]).resolve()
         config = {"viewer": str(viewer), "build": str(viewer / "build")}
-        with subprocess.Popen(
-            ["node", str(WORKER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8"
-        ) as worker, tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory:
+            worker, boot = start_worker(config, None)
             try:
-                boot = exchange(worker, config)
                 self.assertRegex(boot["sha"], r"^[0-9a-f]{64}$")
                 project = Path(directory)
                 main = project / "main.tex"
                 main.write_bytes((ROOT / "fixtures/components/page-breaks.tex").read_bytes())
                 assigned = {"folder": directory, "entry": "main.tex"}
-                initial = case_metrics(self.first, exchange(worker, assigned))
+                initial = case_metrics(self.first, inspect_project(worker, assigned, CASE_TIMEOUT))
                 self.assertTrue(initial["automatic"] and initial["ok"])
                 self.assertGreater(initial["pages"], 1)
                 main.write_text(r"\errmessage{private excerpt}", encoding="ascii")
-                error = case_metrics(self.first, exchange(worker, assigned))
+                error = case_metrics(self.first, inspect_project(worker, assigned, CASE_TIMEOUT))
                 self.assertFalse(error["ok"] or error["pdf"])
                 self.assertEqual(error["stage"], "compile")
                 self.assertNotIn("private excerpt", json.dumps(error))
                 main.write_text(r"\documentclass{article}\errmessage{expected failure}", encoding="ascii")
                 (project / "second.tex").write_bytes((ROOT / "fixtures/components/paragraphs.tex").read_bytes())
-                manual = case_metrics(self.first, exchange(worker, dict(assigned, entry="second.tex")))
+                manual = case_metrics(self.first, inspect_project(
+                    worker, dict(assigned, entry="second.tex"), CASE_TIMEOUT
+                ))
                 self.assertTrue(manual["ok"] and manual["manual"])
             finally:
-                worker.stdin.close()
-            self.assertEqual(worker.wait(timeout=10), 0)
+                stop_worker(worker, force=False)
+
+
+class WorkerDeadlineTests(unittest.TestCase):
+    """Exercise actual pipe stalls and EOF with tiny stand-in worker processes."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        self.args = SimpleNamespace(
+            output=root / "browser.json", baseline=None, expected_sha256=None, tier="full",
+            case=[], failed_only=False, case_timeout=0.4, latexd=root, build=None, url=None,
+            strict=True, require_automatic=False, corpus=root,
+        )
+        self.boot = {"sha": "a" * 64, "browser": "145.0", "viewport": {"width": 10, "height": 10}}
+        source = b"owned test project"
+        (root / "raw").mkdir()
+        self.manifest = {"cases": []}
+        for key in ("1001.0010", "1001.0020"):
+            (root / "raw" / f"{key}v1.src").write_bytes(source)
+            self.manifest["cases"].append({
+                "arxiv_id": key, "version": "v1", "source_sha256": hashlib.sha256(source).hexdigest(),
+                "toplevel": "main.tex",
+            })
+
+    def launch(self, first, replacement=None):
+        def start(config, expected_sha):
+            if expected_sha is None:
+                boot, action = self.boot, first
+            else:
+                self.assertEqual(expected_sha, self.boot["sha"])
+                boot, action = replacement or self.boot, f"print({json.dumps(success())!r})"
+            script = (
+                "import sys, time\n"
+                "sys.stdin.readline()\n"
+                f"print({json.dumps(boot)!r})\n"
+                "sys.stdin.readline()\n"
+                f"{action}\n"
+                "sys.stdin.read()\n"
+            )
+            with patch("run_browser_suite.WORKER_COMMAND", [sys.executable, "-u", "-c", script]):
+                return start_worker(config, expected_sha)
+
+        with (
+            patch("run_browser_suite.read_manifest", return_value=self.manifest),
+            patch("run_browser_suite.start_worker", side_effect=start),
+            patch("builtins.print"),
+        ):
+            return run(self.args)
+
+    def test_stalled_and_exited_workers_are_recorded_and_replaced(self):
+        for action, category, manual in [
+            ("time.sleep(30)", "timeout", False),
+            ("print('{\"event\":\"manual\"}'); time.sleep(30)", "timeout", True),
+            ("sys.exit(2)", "worker_exit", False),
+            ("sys.stdout.write('{'); sys.exit(2)", "worker_exit", False),
+            ("print('{\"event\":\"disconnected\"}')", "worker_exit", False),
+        ]:
+            with self.subTest(action=action):
+                self.assertTrue(self.launch(action))
+                report = json.loads(self.args.output.read_text(encoding="utf-8"))
+                first, second = report["cases"]
+                self.assertFalse(first["ok"])
+                self.assertEqual((first["stage"], first["category"]), ("worker", category))
+                self.assertEqual(first["manual"], manual)
+                self.assertTrue(second["ok"])
+                self.assertEqual(report["summary"]["passed"], 1)
+                select_projects(self.manifest, "full", [], report, False)
+
+    def test_different_replacement_digest_keeps_the_recorded_failure(self):
+        with self.assertRaisesRegex(ValueError, "WASI SHA-256"):
+            self.launch("sys.exit(2)", dict(self.boot, sha="b" * 64))
+        report = json.loads(self.args.output.read_text(encoding="utf-8"))
+        self.assertEqual(report["selected"], 2)
+        self.assertEqual(len(report["cases"]), 1)
+        self.assertEqual(report["cases"][0]["category"], "worker_exit")
+
+    def test_invalid_metrics_and_stalled_boot_do_not_fabricate_rows(self):
+        self.args.output.write_text("prior report", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.launch("print('{}')")
+        with (
+            patch("run_browser_suite.BOOT_TIMEOUT", 0.2),
+            patch("run_browser_suite.WORKER_COMMAND", [sys.executable, "-c", "import time; time.sleep(30)"]),
+            self.assertRaises(TimeoutError),
+        ):
+            start_worker({}, None)
+        self.assertEqual(self.args.output.read_text(encoding="utf-8"), "prior report")

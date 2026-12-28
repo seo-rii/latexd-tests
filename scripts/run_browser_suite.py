@@ -7,18 +7,25 @@ import json
 import re
 import subprocess
 import tempfile
+import time
+from contextlib import suppress
 from pathlib import Path
+from queue import Empty, Queue
+from threading import Thread
 
 from fetch_corpus import DEFAULT_MANIFEST, DEFAULT_OUTPUT, ROOT, safe_extract, sha256
 from manifest import SHA256, read_manifest, select_cases
-from run_suite import manifest_digest
+from run_suite import manifest_digest, stop_case
 
 
 WORKER = ROOT / "scripts" / "browser_worker.mjs"
-STAGES = {"folder", "entry", "compile", "preview", "pdf", "page_error"}
+WORKER_COMMAND = ["node", str(WORKER)]
+BOOT_TIMEOUT = 90
+CASE_TIMEOUT = 180
+STAGES = {"folder", "entry", "compile", "preview", "pdf", "page_error", "worker"}
 FAILURES = {
     "renewcommand", "newcommand", "failed to read", "unreachable", "missing",
-    "timeout", "memory", "stack", "other",
+    "timeout", "worker_exit", "memory", "stack", "other",
 }
 
 
@@ -72,6 +79,8 @@ def select_projects(manifest, tier, ids, baseline, failed_only):
 
 def case_metrics(project, result):
     """Allow only fixed labels and measured values out of the browser."""
+    if not isinstance(result, dict):
+        raise ValueError("invalid browser metrics")
     row = {"id": project["arxiv_id"], "version": project["version"]}
     for field in ("automatic", "manual", "pdf"):
         if not isinstance(result.get(field), bool):
@@ -134,16 +143,128 @@ def failed(summary, strict, require_automatic=False):
     )
 
 
-def exchange(worker, message):
-    worker.stdin.write(json.dumps(message) + "\n")
-    worker.stdin.flush()
-    response = worker.stdout.readline()
-    if not response:
-        raise RuntimeError("browser worker stopped before returning metrics")
-    return json.loads(response)
+def bounded(operation, seconds):
+    # Windows pipes cannot be polled with select(). A stalled pipe must
+    # neither hold up the main loop nor keep Python alive on interpreter exit.
+    replies = Queue(maxsize=1)
+
+    def invoke():
+        try:
+            replies.put(operation())
+        except Exception as error:
+            replies.put(error)
+
+    Thread(target=invoke, daemon=True).start()
+    try:
+        reply = replies.get(timeout=seconds)
+    except Empty:
+        raise TimeoutError("browser worker deadline exceeded") from None
+    if isinstance(reply, Exception):
+        raise reply
+    return reply
 
 
-def measure(worker, corpus, project):
+def read_reply(worker):
+    line = worker.stdout.readline(4097)
+    if not line or (len(line) <= 4096 and not line.endswith("\n")):
+        raise EOFError("browser worker exited")
+    if len(line) > 4096:
+        raise ValueError("invalid browser worker response")
+    reply = json.loads(line)
+    if reply == {"event": "disconnected"}:
+        raise EOFError("browser disconnected")
+    return reply
+
+
+def exchange(worker, message, timeout=CASE_TIMEOUT):
+    def send():
+        worker.stdin.write(json.dumps(message) + "\n")
+        worker.stdin.flush()
+        return read_reply(worker)
+
+    return bounded(send, timeout)
+
+
+def stop_worker(worker, force):
+    # Bound shutdown too. Chromium may have disappeared while Playwright
+    # still holds the pipes or waits for a context to close.
+    def shutdown():
+        try:
+            if not force:
+                worker.stdin.close()
+                try:
+                    return worker.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+            return stop_case(worker)
+        finally:
+            with suppress(OSError):
+                worker.stdin.close()
+            worker.stdout.close()
+
+    try:
+        code = bounded(shutdown, 20)
+    except TimeoutError:
+        worker.kill()
+        try:
+            code = worker.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("browser worker did not stop") from None
+    if code and not force:
+        raise RuntimeError("browser worker exited with an error")
+
+
+def start_worker(config, expected_sha):
+    worker = subprocess.Popen(
+        WORKER_COMMAND, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        encoding="utf-8", start_new_session=True,
+    )
+    try:
+        boot = exchange(worker, config, BOOT_TIMEOUT)
+        if (
+            not isinstance(boot, dict) or not isinstance(boot.get("sha"), str)
+            or not SHA256.fullmatch(boot["sha"]) or not isinstance(boot.get("browser"), str)
+            or not re.fullmatch(r"\d+(\.\d+)+", boot["browser"])
+            or not isinstance(boot.get("viewport"), dict)
+            or any(type(boot["viewport"].get(axis)) is not int for axis in ("width", "height"))
+        ):
+            raise ValueError("invalid browser metadata")
+        if expected_sha is not None and expected_sha != boot["sha"]:
+            raise ValueError("unexpected WASI SHA-256")
+        return worker, {
+            "sha": boot["sha"],
+            "browser": boot["browser"],
+            "viewport": {axis: boot["viewport"][axis] for axis in ("width", "height")},
+        }
+    except BaseException:
+        stop_worker(worker, force=True)
+        raise
+
+
+def inspect_project(worker, message, timeout):
+    manual = False
+    start = time.monotonic()
+    try:
+        result = exchange(worker, message, timeout)
+        if result == {"event": "manual"}:
+            manual = True
+            # A second compile gets its own window. Never renew a deadline
+            # on repeated messages from a malfunctioning worker.
+            result = bounded(lambda: read_reply(worker), timeout)
+        if isinstance(result, dict) and result.get("stage") == "worker":
+            raise ValueError("unexpected worker status")
+        return result
+    except (OSError, EOFError) as error:
+        elapsed = round((time.monotonic() - start) * 1000)
+        stop_worker(worker, force=True)
+        return {
+            "stage": "worker", "category": "timeout" if isinstance(error, TimeoutError) else "worker_exit",
+            "automatic": False, "manual": manual, "pdf": False, "pages": 0, "pdf_bytes": 0,
+            "diagnostics": 0, "page_errors": 0, "elapsed_ms": elapsed,
+        }
+
+
+def measure(worker, corpus, project, timeout=CASE_TIMEOUT):
     key = project["arxiv_id"]
     archive = corpus / "raw" / f"{key}{project['version']}.src"
     if not archive.is_file():
@@ -156,7 +277,7 @@ def measure(worker, corpus, project):
         folder = Path(directory) / "project"
         safe_extract(archive, folder, project["toplevel"], force=False)
         (folder / ".latexd-tests-source-sha256").unlink()
-        result = exchange(worker, {"folder": str(folder), "entry": project["toplevel"]})
+        result = inspect_project(worker, {"folder": str(folder), "entry": project["toplevel"]}, timeout)
     return case_metrics(project, result)
 
 
@@ -176,42 +297,38 @@ def run(args):
         "build": None if args.url else str(build.resolve()),
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    with subprocess.Popen(
-        ["node", str(WORKER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-        encoding="utf-8",
-    ) as worker:
-        try:
-            boot = exchange(worker, config)
-            if not SHA256.fullmatch(boot["sha"]) or not re.fullmatch(r"\d+(\.\d+)+", boot["browser"]):
-                raise ValueError("invalid browser metadata")
-            if any(type(boot["viewport"][axis]) is not int for axis in ("width", "height")):
-                raise ValueError("invalid browser viewport")
-            if args.expected_sha256 is not None and args.expected_sha256 != boot["sha"]:
-                raise ValueError("unexpected WASI SHA-256")
-            report = {
-                "schema_version": 1,
-                "manifest_sha256": manifest_digest(manifest),
-                "sha": boot["sha"],
-                "browser": boot["browser"],
-                "viewport": {axis: boot["viewport"][axis] for axis in ("width", "height")},
-                "selected": len(projects),
-                "cases": [],
-            }
-            print(f"Chromium {boot['browser']}, WASI {boot['sha']}", flush=True)
-            for index, project in enumerate(projects, 1):
-                row = measure(worker, args.corpus, project)
-                report["cases"].append(row)
-                summary = compare(report["cases"], previous)
-                report["summary"] = summary
-                temporary = args.output.with_suffix(args.output.suffix + ".tmp")
-                temporary.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-                temporary.replace(args.output)
-                verdict = "ok" if row["ok"] else f"{row['stage']}/{row['category']}"
-                print(f"{index}/{len(projects)} {row['id']} {verdict} {row['elapsed_ms']}ms", flush=True)
-        finally:
-            worker.stdin.close()
-        if worker.wait():
-            raise RuntimeError("browser worker exited with an error")
+    worker, boot = start_worker(config, args.expected_sha256)
+    try:
+        report = {
+            "schema_version": 1,
+            "manifest_sha256": manifest_digest(manifest),
+            **boot,
+            "selected": len(projects),
+            "cases": [],
+        }
+        print(f"Chromium {boot['browser']}, WASI {boot['sha']}", flush=True)
+        for index, project in enumerate(projects, 1):
+            if worker is None:
+                worker, replacement = start_worker(config, boot["sha"])
+                if replacement != boot:
+                    raise ValueError("browser configuration changed after restart")
+            row = measure(worker, args.corpus, project, args.case_timeout)
+            if row.get("stage") == "worker":
+                worker = None
+            report["cases"].append(row)
+            summary = compare(report["cases"], previous)
+            report["summary"] = summary
+            temporary = args.output.with_suffix(args.output.suffix + ".tmp")
+            temporary.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+            temporary.replace(args.output)
+            verdict = "ok" if row["ok"] else f"{row['stage']}/{row['category']}"
+            print(f"{index}/{len(projects)} {row['id']} {verdict} {row['elapsed_ms']}ms", flush=True)
+    except BaseException:
+        if worker is not None:
+            stop_worker(worker, force=True)
+        raise
+    if worker is not None:
+        stop_worker(worker, force=False)
     print(json.dumps(summary))
     return failed(summary, args.strict or baseline is None, args.require_automatic)
 
@@ -222,6 +339,10 @@ def main():
     parser.add_argument("--corpus", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--tier", choices=("smoke", "full"), default="smoke")
     parser.add_argument("--case", action="append", default=[])
+    parser.add_argument(
+        "--case-timeout", type=int, default=CASE_TIMEOUT,
+        help="Maximum seconds per browser attempt, including context cleanup (default 180)",
+    )
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--url", help="Published viewer base URL")
     target.add_argument("--build", type=Path, help="Local static viewer directory")
@@ -234,9 +355,12 @@ def main():
         help="Fail if any project needs a manual entry selection",
     )
     parser.add_argument("--strict", action="store_true", help="Fail on any remaining failure")
+    args = parser.parse_args()
+    if args.case_timeout < 1:
+        parser.error("--case-timeout must be positive")
     try:
-        return int(run(parser.parse_args()))
-    except (OSError, RuntimeError, ValueError) as error:
+        return int(run(args))
+    except (EOFError, OSError, RuntimeError, ValueError) as error:
         parser.error(str(error))
 
 
