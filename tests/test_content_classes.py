@@ -1,17 +1,25 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import io
+import json
 import shutil
 import sys
+import tarfile
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "tests"))
 
+import classify_content  # noqa: E402
+import refresh_licensed_manifest  # noqa: E402
 from classify_content import (  # noqa: E402
     LIMITS,
     bibliography_entry_count,
@@ -72,6 +80,87 @@ class ClassificationTests(unittest.TestCase):
             features = measure_features(pdf, [b"\\bibitem{a}" * 12])
         self.assertEqual(features, {"math_heavy": 0.0, "figure_heavy": 0.5, "bibliography_heavy": 6.0})
         self.assertEqual(choose_class(features), "bibliography_heavy")
+
+
+@unittest.skipUnless(all(map(shutil.which, ("pdfinfo", "pdftotext", "pdftohtml"))), "needs Poppler")
+class ClassCommandTests(unittest.TestCase):
+    """Run both commands that write a class on one paper whose source lists many references."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.paper = b"\\documentclass{article}\n\\begin{document}\n\\input{refs.bbl}\n\\end{document}\n"
+        self.references = b"\\bibitem{a}\n" * 12
+        payload = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        self.case = next(case for case in payload["cases"] if case["content_class"] == "text_heavy")
+        payload["cases"] = [self.case]
+        payload["coverage_contract"] = {"exact_case_count": 1, "field_counts": {self.case["field"]: 1}}
+        self.budgets = payload["content_class_budgets"]
+        self.payload = payload
+        self.manifest = self.root / "manifest.json"
+
+    def write_manifest(self) -> None:
+        self.manifest.write_text(json.dumps(self.payload), encoding="utf-8")
+
+    def run_main(self, module, *arguments: object) -> dict:
+        command = [module.__name__, "--manifest", self.manifest, *arguments]
+        with patch.object(sys, "argv", [str(item) for item in command]), redirect_stdout(io.StringIO()):
+            module.main()
+        return json.loads(self.manifest.read_text(encoding="utf-8"))
+
+    def test_classification_needs_the_source_and_the_pinned_pdf(self) -> None:
+        name = self.case["arxiv_id"]
+        pdf = self.root / "pdfs" / f"{name}.pdf"
+        source = self.root / "sources" / name / self.case["toplevel"]
+        for path in (pdf, source):
+            path.parent.mkdir(parents=True)
+        write_pdf(pdf, [text(20, 100, "a")])
+        self.write_manifest()
+        for message in ("is not in", "not the pinned version"):
+            errors = io.StringIO()
+            with redirect_stderr(errors), self.assertRaises(SystemExit):
+                self.run_main(classify_content, "--corpus", self.root, "--write")
+            self.assertIn(message, errors.getvalue())
+            self.assertEqual(json.loads(self.manifest.read_text(encoding="utf-8")), self.payload)
+            source.write_bytes(self.paper)
+        (source.parent / "refs.bbl").write_bytes(self.references)
+        self.case["pdf_sha256"] = hashlib.sha256(pdf.read_bytes()).hexdigest()
+        self.write_manifest()
+        changed = self.run_main(classify_content, "--corpus", self.root, "--write")["cases"][0]
+        self.assertEqual(changed, {**self.case, "content_class": "bibliography_heavy"})
+
+    def test_refresh_keeps_the_budgets_and_classifies_a_new_version(self) -> None:
+        def fetch(url: str, target: Path, **_) -> bool:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if "/pdf/" in url:
+                write_pdf(target, [text(20, 100, "a")])
+            elif "/e-print/" in url:
+                with tarfile.open(target, "w") as archive:
+                    for name, data in (("main.tex", self.paper), ("refs.bbl", self.references)):
+                        member = tarfile.TarInfo(name)
+                        member.size = len(data)
+                        archive.addfile(member, io.BytesIO(data))
+            return False
+
+        name = self.case["arxiv_id"]
+        seed = self.root / "seed.json"
+        seed.write_text(json.dumps({
+            "schema_version": 1, "target_case_count": 1, "fields": {self.case["field"]: [name]},
+            "smoke_ids": [name], "overrides": {name: {"version": "v99"}},
+        }), encoding="utf-8")
+        metadata = {key: self.case[key] for key in ("title", "primary_category", "license")}
+        self.write_manifest()
+        with (
+            patch.object(refresh_licensed_manifest, "fetch_file", fetch),
+            patch.object(
+                refresh_licensed_manifest, "read_metadata", return_value={**metadata, "latest_version": "v99"}
+            ),
+        ):
+            result = self.run_main(refresh_licensed_manifest, "--seed", seed, "--cache", self.root / "cache")
+        self.assertEqual(result["content_class_budgets"], self.budgets)
+        self.assertEqual(result["cases"][0]["version"], "v99")
+        self.assertEqual(result["cases"][0]["content_class"], "bibliography_heavy")
 
 
 class ClassBudgetTests(unittest.TestCase):

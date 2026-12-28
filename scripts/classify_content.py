@@ -13,6 +13,7 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
+from fetch_corpus import sha256
 from pdf_diff import pdf_page_count, run_pdf_tool
 
 
@@ -95,12 +96,18 @@ def main() -> None:
     changed = 0
     for index, case in enumerate(payload["cases"]):
         arxiv_id = case["arxiv_id"]
+        pdf = args.corpus / "pdfs" / f"{arxiv_id}.pdf"
         source_root = args.corpus / "sources" / arxiv_id
+        # Without its source a paper has no bibliography entries and gets a wrong class.
+        if not (source_root / case["toplevel"]).is_file() or not pdf.is_file():
+            parser.error(f"{arxiv_id} is not in {args.corpus}, run fetch_corpus.py --tier full first")
+        if sha256(pdf) != case["pdf_sha256"]:
+            parser.error(f"{arxiv_id}: the PDF is not the pinned version")
         sources = [
             path.read_bytes() for path in sorted(source_root.rglob("*"))
             if path.is_file() and path.suffix.lower() in SOURCE_SUFFIXES
         ]
-        features = measure_features(args.corpus / "pdfs" / f"{arxiv_id}.pdf", sources)
+        features = measure_features(pdf, sources)
         name = choose_class(features)
         values = ", ".join(f"{key} {value:.3f}" for key, value in features.items())
         marker = "" if name == case.get("content_class") else f" (manifest: {case.get('content_class')})"
