@@ -541,6 +541,10 @@ class SummaryTests(unittest.TestCase):
         reports[calibrated["arxiv_id"]]["metric_findings"] = ["timed_out"]
         with self.assertRaisesRegex(ValueError, "calibrated case has findings"):
             apply_known_findings(payload, reports, {})
+        calibrated["allowed_findings"] = ["sparse_page"]
+        reports[calibrated["arxiv_id"]]["metric_findings"] = ["sparse_page", "timed_out"]
+        with self.assertRaisesRegex(ValueError, r"calibrated case has findings \['timed_out'\]"):
+            apply_known_findings(payload, reports, {})
 
     def test_known_finding_baseline_preserves_calibrated_contract(self) -> None:
         payload = json.loads(
@@ -549,12 +553,14 @@ class SummaryTests(unittest.TestCase):
         calibrated = next(
             case for case in payload["cases"] if case["fidelity_profile"] == "calibrated"
         )
-        calibrated["allowed_findings"] = ["timed_out"]
-        reports = {
-            case["arxiv_id"]: {"metric_findings": []} for case in payload["cases"]
-        }
-        apply_known_findings(payload, reports, {})
-        self.assertEqual(calibrated["allowed_findings"], ["timed_out"])
+        calibrated["allowed_findings"] = ["sparse_page", "timed_out"]
+        for findings in ([], ["sparse_page"]):
+            reports = {
+                case["arxiv_id"]: {"metric_findings": []} for case in payload["cases"]
+            }
+            reports[calibrated["arxiv_id"]]["metric_findings"] = findings
+            apply_known_findings(payload, reports, {})
+            self.assertEqual(calibrated["allowed_findings"], ["sparse_page", "timed_out"])
 
     def test_render_mode_classification_uses_document_ir_blocks(self) -> None:
         fixtures = {

@@ -117,8 +117,9 @@ def apply_known_findings(
             raise ValueError(f"{arxiv_id}: refusing to baseline {sorted(unsupported)}")
         if not findings:
             clean_cases += 1
-        if case.get("fidelity_profile") == "calibrated" and findings:
-            raise ValueError(f"{arxiv_id}: calibrated case has findings {findings}")
+        unreviewed = set(findings) - set(case.get("allowed_findings", []))
+        if case.get("fidelity_profile") == "calibrated" and unreviewed:
+            raise ValueError(f"{arxiv_id}: calibrated case has findings {sorted(unreviewed)}")
         if case.get("fidelity_profile") == "calibrated":
             continue
 

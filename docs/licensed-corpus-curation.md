@@ -128,7 +128,9 @@ python3 scripts/baseline_known_findings.py /tmp/latexd-tests-full --write
 ```
 
 The tool refuses incomplete report sets, calibrated-case regressions, process
-failures, and fidelity-evaluation failures. For a known build failure it stores
+failures, and fidelity-evaluation failures. It never changes the
+`allowed_findings` of a calibrated case. Those are edited by hand after a
+review, and any other finding of the case is a regression. For a known build failure it stores
 one corpus-wide rare diagnostic fingerprint in addition to the finding name.
 Consequently, a new failure, changed failure class, or changed build diagnostic
 still fails CI. A case that starts passing is accepted automatically and its
