@@ -159,7 +159,10 @@
       "source_url": "https://arxiv.org/e-print/1502.03167v3",
       "pdf_url": "https://arxiv.org/pdf/1502.03167v3",
       "source_sha256": "85cef6b37735cb1e60654d3090149c6253fb6d4fe9598c3166e0797001007249",
-      "pdf_sha256": "bdc69e0b568f41d8d3181cc9077a461f58fcdd1c70c9f49efe60a05ee6109655"
+      "pdf_sha256": "bdc69e0b568f41d8d3181cc9077a461f58fcdd1c70c9f49efe60a05ee6109655",
+      "allowed_findings": [
+        "page_overflow"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -205,7 +208,10 @@
       "source_url": "https://arxiv.org/e-print/1703.03400v3",
       "pdf_url": "https://arxiv.org/pdf/1703.03400v3",
       "source_sha256": "aa245275bbd53797b70566f76d34d4cd58ac06b87ad7485dfb3912e25467e26c",
-      "pdf_sha256": "36e2130943089066456dc94b4af177f224a64506710a11dd35dd68b47a3acf5a"
+      "pdf_sha256": "36e2130943089066456dc94b4af177f224a64506710a11dd35dd68b47a3acf5a",
+      "allowed_findings": [
+        "sparse_page"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -228,7 +234,10 @@
       "source_url": "https://arxiv.org/e-print/1602.05629v4",
       "pdf_url": "https://arxiv.org/pdf/1602.05629v4",
       "source_sha256": "8cecaaf4778bf19c3ec6a496f579b1c4027e143ed04a16f57f6c16ac986f5ef2",
-      "pdf_sha256": "2faf5593d9db413dee96a9be6ab9527cb0413b34fd5024aa60db3a5ad5795384"
+      "pdf_sha256": "2faf5593d9db413dee96a9be6ab9527cb0413b34fd5024aa60db3a5ad5795384",
+      "allowed_findings": [
+        "sparse_first_page"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -274,7 +283,10 @@
       "source_url": "https://arxiv.org/e-print/2203.02155v1",
       "pdf_url": "https://arxiv.org/pdf/2203.02155v1",
       "source_sha256": "98935f358e12c79487e3f030f9694affd7b24bbf255333cf5c21c41190bdfc95",
-      "pdf_sha256": "c1984bb50a5b90fddb895fdc3a0f72e5bc977148c9f63ef6040cbe7a3e1f0d98"
+      "pdf_sha256": "c1984bb50a5b90fddb895fdc3a0f72e5bc977148c9f63ef6040cbe7a3e1f0d98",
+      "allowed_findings": [
+        "sparse_page"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -299,7 +311,8 @@
       "source_sha256": "a2295f429b5e15cf53a16ab6dfe240a96c96a2ed7ca66e6f0785c196761c5b28",
       "pdf_sha256": "2e663675ae36ad12adb2f5a05281bac2747ecf8d23d92bedd9f937a89fee7136",
       "allowed_findings": [
-        "first_page_raster_gross_failure"
+        "first_page_raster_gross_failure",
+        "sparse_page"
       ]
     },
     {
@@ -375,7 +388,11 @@
       "source_url": "https://arxiv.org/e-print/1506.02640v5",
       "pdf_url": "https://arxiv.org/pdf/1506.02640v5",
       "source_sha256": "fc2da6d4bbbf81a2a56847dbe7bc90ae6825bb842b559eed1f7c9b0a4e8b0d77",
-      "pdf_sha256": "54bcd2dd05dc618849e8a94d8b88fe3eeb37f80e96e200600d38f1f733931678"
+      "pdf_sha256": "54bcd2dd05dc618849e8a94d8b88fe3eeb37f80e96e200600d38f1f733931678",
+      "allowed_findings": [
+        "page_overflow",
+        "pdflatex_unique_token_coverage_below_threshold"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -472,7 +489,10 @@
       "field": "computer_vision",
       "primary_category": "cs.CV",
       "content_class": "text_heavy",
-      "fidelity_profile": "calibrated"
+      "fidelity_profile": "calibrated",
+      "allowed_findings": [
+        "page_overflow"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -645,7 +665,11 @@
       "source_url": "https://arxiv.org/e-print/1910.10683v4",
       "pdf_url": "https://arxiv.org/pdf/1910.10683v4",
       "source_sha256": "500e50fdddf607b26dcd2071aee0b962c21737e20b18e8b34ecb3dd34b7deefc",
-      "pdf_sha256": "ad07e47cedf437a4156419ce5d3076e08a3e59bbfd6dac7cc53df1009cdcbe7f"
+      "pdf_sha256": "ad07e47cedf437a4156419ce5d3076e08a3e59bbfd6dac7cc53df1009cdcbe7f",
+      "allowed_findings": [
+        "page_overflow",
+        "sparse_page"
+      ]
     },
     {
       "arxiv_id": "2005.14165",
@@ -673,7 +697,11 @@
       "field": "natural_language_processing",
       "primary_category": "cs.CL",
       "content_class": "text_heavy",
-      "fidelity_profile": "calibrated"
+      "fidelity_profile": "calibrated",
+      "allowed_findings": [
+        "page_overflow",
+        "sparse_page"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -811,7 +839,10 @@
       "source_url": "https://arxiv.org/e-print/1902.01046v2",
       "pdf_url": "https://arxiv.org/pdf/1902.01046v2",
       "source_sha256": "932af1d3d0ec5a288ec05f771b1b5e29df33c1a11d77b667e68c69b8206f0ded",
-      "pdf_sha256": "4cc0c4fb0c8062560ea5429ceed208bd66af255a55a21b81cf0ed816e5fecb15"
+      "pdf_sha256": "4cc0c4fb0c8062560ea5429ceed208bd66af255a55a21b81cf0ed816e5fecb15",
+      "allowed_findings": [
+        "sparse_first_page"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -834,7 +865,10 @@
       "source_url": "https://arxiv.org/e-print/1801.01207v1",
       "pdf_url": "https://arxiv.org/pdf/1801.01207v1",
       "source_sha256": "1647ee975732b147d8d09cd8d79be12e589da8920d537ab87af899d8539ca70e",
-      "pdf_sha256": "bc00f33bf803758f5cd14812affadbd3a36ec14572996080f7e4e7ae8f0df7e3"
+      "pdf_sha256": "bc00f33bf803758f5cd14812affadbd3a36ec14572996080f7e4e7ae8f0df7e3",
+      "allowed_findings": [
+        "sparse_first_page"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -903,7 +937,10 @@
       "source_url": "https://arxiv.org/e-print/math/0211159v1",
       "pdf_url": "https://arxiv.org/pdf/math/0211159v1",
       "source_sha256": "ac542c14d04705902ad94a725da4ae6033d944b68b08872476e19e6d75baf519",
-      "pdf_sha256": "945e278613c45ea1ab617b28c3095783d0e68958dc0546dfcfa9b42b9674fbe1"
+      "pdf_sha256": "945e278613c45ea1ab617b28c3095783d0e68958dc0546dfcfa9b42b9674fbe1",
+      "allowed_findings": [
+        "page_overflow"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -926,7 +963,10 @@
       "source_url": "https://arxiv.org/e-print/math/0303109v1",
       "pdf_url": "https://arxiv.org/pdf/math/0303109v1",
       "source_sha256": "b2003a43998c2a855527dce8a7e6619f33ba12d8f9db9d01e10d495c668b2468",
-      "pdf_sha256": "6290421ec45e459a16a5ecad86d1162eecfed9f2c2646c7b2728f0503de8f706"
+      "pdf_sha256": "6290421ec45e459a16a5ecad86d1162eecfed9f2c2646c7b2728f0503de8f706",
+      "allowed_findings": [
+        "page_overflow"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -972,7 +1012,10 @@
       "source_url": "https://arxiv.org/e-print/math/0503066v2",
       "pdf_url": "https://arxiv.org/pdf/math/0503066v2",
       "source_sha256": "816e1c482c7998f173101be3bb0162b8f88a399fb5e41f86c9b262812a213e13",
-      "pdf_sha256": "8d58bc40026054dfc5ec3137e338bfab2904f434a1e07cfc822d8bc2a1bcadcf"
+      "pdf_sha256": "8d58bc40026054dfc5ec3137e338bfab2904f434a1e07cfc822d8bc2a1bcadcf",
+      "allowed_findings": [
+        "page_overflow"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -995,7 +1038,10 @@
       "source_url": "https://arxiv.org/e-print/math/0409186v1",
       "pdf_url": "https://arxiv.org/pdf/math/0409186v1",
       "source_sha256": "ff9c08c75ff4afbe6efa5e6efabdc05e966a4b52f48b78640b00b4388c93dd97",
-      "pdf_sha256": "5ec71073cf6b5e6c1b655308803036d22116cb7021df68dbae3db04cd6eaede2"
+      "pdf_sha256": "5ec71073cf6b5e6c1b655308803036d22116cb7021df68dbae3db04cd6eaede2",
+      "allowed_findings": [
+        "page_overflow"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -1018,7 +1064,10 @@
       "source_url": "https://arxiv.org/e-print/1105.2389v1",
       "pdf_url": "https://arxiv.org/pdf/1105.2389v1",
       "source_sha256": "55512aa984b48c091e39c54db87234834db00349e9305d3f18110d097e0e28f4",
-      "pdf_sha256": "ffe6ce243cc96180020a16352c579cf7a2512ec754dedb076fb2e04edeed5388"
+      "pdf_sha256": "ffe6ce243cc96180020a16352c579cf7a2512ec754dedb076fb2e04edeed5388",
+      "allowed_findings": [
+        "page_overflow"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -1041,7 +1090,10 @@
       "source_url": "https://arxiv.org/e-print/0705.4068v5",
       "pdf_url": "https://arxiv.org/pdf/0705.4068v5",
       "source_sha256": "29609045c021586cb5c1b28103f30e7feec997d832d5342cd787084bb67d29d8",
-      "pdf_sha256": "012e8cfcca58198e9e48bbe4fdca47780a6f48270379ff6f7344f2ae2d8e3110"
+      "pdf_sha256": "012e8cfcca58198e9e48bbe4fdca47780a6f48270379ff6f7344f2ae2d8e3110",
+      "allowed_findings": [
+        "page_overflow"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -1066,7 +1118,8 @@
       "source_sha256": "8dc7f2a30d1b8db0f3f8e382b032eb50cc44afecb58e5c41bf549c66d1fa09a2",
       "pdf_sha256": "36c23a700f8eedbb203654527b2d811ccec7a19d85ee42785042f1ea6f42c317",
       "allowed_findings": [
-        "first_page_raster_gross_failure"
+        "first_page_raster_gross_failure",
+        "page_overflow"
       ]
     },
     {
@@ -1090,7 +1143,10 @@
       "source_url": "https://arxiv.org/e-print/1601.00670v9",
       "pdf_url": "https://arxiv.org/pdf/1601.00670v9",
       "source_sha256": "9b4ba1ac728b27097d9d20d427831add9e5035b5a343a18005431513451cd4c6",
-      "pdf_sha256": "21eea6bd5fb44a04f9c610da504803ceac7ebd24a88e49bde030eccdac3e6b62"
+      "pdf_sha256": "21eea6bd5fb44a04f9c610da504803ceac7ebd24a88e49bde030eccdac3e6b62",
+      "allowed_findings": [
+        "sparse_page"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -1113,7 +1169,10 @@
       "source_url": "https://arxiv.org/e-print/1604.04173v2",
       "pdf_url": "https://arxiv.org/pdf/1604.04173v2",
       "source_sha256": "926aab6403af4a1f67028e0e46b2c335dd63938877912038757c7b7e847089b1",
-      "pdf_sha256": "28bbed19a871a5dd748953a3ea4f9d58cb03f00bb9e3f7f26f8d46398c399914"
+      "pdf_sha256": "28bbed19a871a5dd748953a3ea4f9d58cb03f00bb9e3f7f26f8d46398c399914",
+      "allowed_findings": [
+        "page_overflow"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -1159,7 +1218,11 @@
       "source_url": "https://arxiv.org/e-print/1010.2731v3",
       "pdf_url": "https://arxiv.org/pdf/1010.2731v3",
       "source_sha256": "5e721fa6ce8b6f96d212372264b9fbeb03c59ba130e7381ffd724044719bd628",
-      "pdf_sha256": "c11181ffbb6938d80317fb7ae0463d97f69be9a92a81f3a49cdc8f5b6c971f60"
+      "pdf_sha256": "c11181ffbb6938d80317fb7ae0463d97f69be9a92a81f3a49cdc8f5b6c971f60",
+      "allowed_findings": [
+        "page_overflow",
+        "pdflatex_unique_token_coverage_below_threshold"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -1182,7 +1245,10 @@
       "source_url": "https://arxiv.org/e-print/1510.04342v4",
       "pdf_url": "https://arxiv.org/pdf/1510.04342v4",
       "source_sha256": "9179fdea384bf2162b9baa1f9ba3f689c45bef82d327937dc8191190878c3be2",
-      "pdf_sha256": "4ce3bc946f2f3aae9f0d2a485e5f6632b7e5cfd94639f4b50edd6347bb219e6a"
+      "pdf_sha256": "4ce3bc946f2f3aae9f0d2a485e5f6632b7e5cfd94639f4b50edd6347bb219e6a",
+      "allowed_findings": [
+        "page_overflow"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -1205,7 +1271,10 @@
       "source_url": "https://arxiv.org/e-print/math/0406456v2",
       "pdf_url": "https://arxiv.org/pdf/math/0406456v2",
       "source_sha256": "6262f54447acf3eecd9b8e33622236c5cbe864ea9f2be56b97c2c4b6fd61d93c",
-      "pdf_sha256": "2bd75fee5ac6dc9a3004b918c3bfb59452fee94ac7a0f829fbd723997ff32cff"
+      "pdf_sha256": "2bd75fee5ac6dc9a3004b918c3bfb59452fee94ac7a0f829fbd723997ff32cff",
+      "allowed_findings": [
+        "page_overflow"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -1297,7 +1366,11 @@
       "source_url": "https://arxiv.org/e-print/astro-ph/9805201v1",
       "pdf_url": "https://arxiv.org/pdf/astro-ph/9805201v1",
       "source_sha256": "ec5ebdefa99f7b6f41e03e9a06f6c1b228cf3f07446ac4c465af75a047d20198",
-      "pdf_sha256": "5edf2da6f5ff6438649e818e82ea86c7a168fbe1294fa165a252f9640b24e039"
+      "pdf_sha256": "5edf2da6f5ff6438649e818e82ea86c7a168fbe1294fa165a252f9640b24e039",
+      "allowed_findings": [
+        "page_overflow",
+        "token_count_ratio_below_budget"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -1320,7 +1393,12 @@
       "source_url": "https://arxiv.org/e-print/astro-ph/9812133v1",
       "pdf_url": "https://arxiv.org/pdf/astro-ph/9812133v1",
       "source_sha256": "f4d0ca4e9ac9fb72afdc9440c1a324def861dbc9c40893535c51ffe066c0354b",
-      "pdf_sha256": "e00cbd6601586401cad761b8accd3172b34131a55a0e471ec35e1293b02f932c"
+      "pdf_sha256": "e00cbd6601586401cad761b8accd3172b34131a55a0e471ec35e1293b02f932c",
+      "allowed_findings": [
+        "pdflatex_unique_token_coverage_below_threshold",
+        "sparse_page",
+        "token_count_ratio_below_budget"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -1343,7 +1421,10 @@
       "source_url": "https://arxiv.org/e-print/0803.0982v1",
       "pdf_url": "https://arxiv.org/pdf/0803.0982v1",
       "source_sha256": "34795440efc7d1eb268d6738eff5dad0ffae84efa247d314d45d301635de0593",
-      "pdf_sha256": "dea4edfd533389fbad758037ddecd0dd216f51be59ec8270e42b08428d3ae6b2"
+      "pdf_sha256": "dea4edfd533389fbad758037ddecd0dd216f51be59ec8270e42b08428d3ae6b2",
+      "allowed_findings": [
+        "sparse_page"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -1464,7 +1545,10 @@
       "source_url": "https://arxiv.org/e-print/1903.06239v3",
       "pdf_url": "https://arxiv.org/pdf/1903.06239v3",
       "source_sha256": "3b4edd3c4be18b8b612f32b75e21bd474380de095b27a22b1fe30cb0d8485702",
-      "pdf_sha256": "537c19268752f24ceb13db5e2f9169fe757db435e51447d3700a81f289702617"
+      "pdf_sha256": "537c19268752f24ceb13db5e2f9169fe757db435e51447d3700a81f289702617",
+      "allowed_findings": [
+        "sparse_page"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -1489,7 +1573,8 @@
       "source_sha256": "1aa366b1df2f8659d5b53b01acf72b973411d5b475af45871667291aced51366",
       "pdf_sha256": "e038215492b06a5f79bab24098c0004c75b0588f99724d8ea2345a6ece0bd53b",
       "allowed_findings": [
-        "first_page_raster_gross_failure"
+        "first_page_raster_gross_failure",
+        "pdflatex_unique_token_coverage_below_threshold"
       ]
     },
     {
@@ -1582,7 +1667,11 @@
       "source_url": "https://arxiv.org/e-print/nucl-ex/0106015v2",
       "pdf_url": "https://arxiv.org/pdf/nucl-ex/0106015v2",
       "source_sha256": "0525e8e0438eb94697d22fcb69244ffdd7926b4ad8e1f1751aa507ebdc157c3a",
-      "pdf_sha256": "affd1a901d7a64229904529573f2d7415603f376d42fc44f2b711f8bd4a85ccc"
+      "pdf_sha256": "affd1a901d7a64229904529573f2d7415603f376d42fc44f2b711f8bd4a85ccc",
+      "allowed_findings": [
+        "page_overflow",
+        "pdflatex_unique_token_coverage_below_threshold"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -1605,7 +1694,10 @@
       "source_url": "https://arxiv.org/e-print/0709.1163v2",
       "pdf_url": "https://arxiv.org/pdf/0709.1163v2",
       "source_sha256": "8ef0dc3e0bcdaa2021d4417546db59eb253be848ed8ea468fd06c893691053a9",
-      "pdf_sha256": "511bb6291782619c7eac6c8fc8461eb5aa5345727a1914656bb41bc0b5b604bb"
+      "pdf_sha256": "511bb6291782619c7eac6c8fc8461eb5aa5345727a1914656bb41bc0b5b604bb",
+      "allowed_findings": [
+        "pdflatex_unique_token_coverage_below_threshold"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -1674,7 +1766,11 @@
       "source_url": "https://arxiv.org/e-print/1803.09742v2",
       "pdf_url": "https://arxiv.org/pdf/1803.09742v2",
       "source_sha256": "65d4e7827e9858370dbb18a627f4edb946a66c587563537a28c18c8187d3514f",
-      "pdf_sha256": "fcb3a589dac493d3cadbe1d067261b242a79ab745b9ef926bd5369c9beed9f8a"
+      "pdf_sha256": "fcb3a589dac493d3cadbe1d067261b242a79ab745b9ef926bd5369c9beed9f8a",
+      "allowed_findings": [
+        "pdflatex_unique_token_coverage_below_threshold",
+        "token_count_ratio_below_budget"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -1743,7 +1839,10 @@
       "source_url": "https://arxiv.org/e-print/1202.1293v1",
       "pdf_url": "https://arxiv.org/pdf/1202.1293v1",
       "source_sha256": "47104a4b53bd50f817774bfc914010c827e9b90f7220f3e6f25524bfd7d650fe",
-      "pdf_sha256": "047bdb7dccf1630777debd63d04f1bc0eda24255b33d6c4d43ccb2fee5497619"
+      "pdf_sha256": "047bdb7dccf1630777debd63d04f1bc0eda24255b33d6c4d43ccb2fee5497619",
+      "allowed_findings": [
+        "pdflatex_unique_token_coverage_below_threshold"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -1766,7 +1865,10 @@
       "source_url": "https://arxiv.org/e-print/1003.5255v2",
       "pdf_url": "https://arxiv.org/pdf/1003.5255v2",
       "source_sha256": "5294e37e9e687b01c388ea0824bb9bffcd07efa42a0742823945eb84d62c59f7",
-      "pdf_sha256": "fe279b53f87d0195b3c1bf834d57366028d74fb3e6d8ffb264b3205a5e0c7c61"
+      "pdf_sha256": "fe279b53f87d0195b3c1bf834d57366028d74fb3e6d8ffb264b3205a5e0c7c61",
+      "allowed_findings": [
+        "token_count_ratio_below_budget"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -1904,7 +2006,10 @@
       "source_url": "https://arxiv.org/e-print/0707.1889v2",
       "pdf_url": "https://arxiv.org/pdf/0707.1889v2",
       "source_sha256": "088f90123bf41348ff7ba77bf688a8b48147545052027d1f23bed6a6b6de41ba",
-      "pdf_sha256": "9e912c51f931a98715965333b1cb3b064cbde521dc2d921da2814cbba55e00ff"
+      "pdf_sha256": "9e912c51f931a98715965333b1cb3b064cbde521dc2d921da2814cbba55e00ff",
+      "allowed_findings": [
+        "page_overflow"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -1927,7 +2032,11 @@
       "source_url": "https://arxiv.org/e-print/1510.08863v8",
       "pdf_url": "https://arxiv.org/pdf/1510.08863v8",
       "source_sha256": "39efff1a023f37c8edc511fb4977fdb97509c95312a6d8c54c3bf60e20106b21",
-      "pdf_sha256": "3515e4538c6dde0ca7e2cf441a063f8be3e0aab0b815c2726cef4747276c2951"
+      "pdf_sha256": "3515e4538c6dde0ca7e2cf441a063f8be3e0aab0b815c2726cef4747276c2951",
+      "allowed_findings": [
+        "page_overflow",
+        "pdflatex_unique_token_coverage_below_threshold"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -1950,7 +2059,11 @@
       "source_url": "https://arxiv.org/e-print/1704.05018v2",
       "pdf_url": "https://arxiv.org/pdf/1704.05018v2",
       "source_sha256": "ceb70adcabb94e1e81ee2b6a652030fabe16591c38bedc50984559f64fd881d2",
-      "pdf_sha256": "4d10c445059b197a4dd50d0494ce7c57b0e8c0dc524cd43e5072f663aa63c0a9"
+      "pdf_sha256": "4d10c445059b197a4dd50d0494ce7c57b0e8c0dc524cd43e5072f663aa63c0a9",
+      "allowed_findings": [
+        "page_overflow",
+        "sparse_page"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -2045,7 +2158,10 @@
       "source_url": "https://arxiv.org/e-print/1211.1281v2",
       "pdf_url": "https://arxiv.org/pdf/1211.1281v2",
       "source_sha256": "9560464cbe846eaf209bcc44b655ad55a555ed137184a0e79039462c1a8946c0",
-      "pdf_sha256": "68b73c33f06e3fbe4bec8d2a96d183b5706753a1d3091f298947a38c81ee49e3"
+      "pdf_sha256": "68b73c33f06e3fbe4bec8d2a96d183b5706753a1d3091f298947a38c81ee49e3",
+      "allowed_findings": [
+        "page_overflow"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -2137,7 +2253,10 @@
       "source_url": "https://arxiv.org/e-print/1012.0621v3",
       "pdf_url": "https://arxiv.org/pdf/1012.0621v3",
       "source_sha256": "b41e8eedf1a0cb42db205f18f78bd6301c0029c85ccd6253b1e55949af03c295",
-      "pdf_sha256": "5e5e4b5dc3ff3bc8a63dba63c4c909bd730751e8f9eb7a201da08544cb37a7a2"
+      "pdf_sha256": "5e5e4b5dc3ff3bc8a63dba63c4c909bd730751e8f9eb7a201da08544cb37a7a2",
+      "allowed_findings": [
+        "page_overflow"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -2160,7 +2279,10 @@
       "source_url": "https://arxiv.org/e-print/0905.1643v2",
       "pdf_url": "https://arxiv.org/pdf/0905.1643v2",
       "source_sha256": "00ab49c1bbf761211a83f0c8669c94038c5c732f4d7d59476d3219bf1e230be1",
-      "pdf_sha256": "3dc8c54237dde1b99fbee20798da4cbea9734d7e131aa74a788e07e10806a2a1"
+      "pdf_sha256": "3dc8c54237dde1b99fbee20798da4cbea9734d7e131aa74a788e07e10806a2a1",
+      "allowed_findings": [
+        "page_overflow"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -2183,7 +2305,10 @@
       "source_url": "https://arxiv.org/e-print/1602.08232v2",
       "pdf_url": "https://arxiv.org/pdf/1602.08232v2",
       "source_sha256": "b2697273410b2cbbd82bccf19b143a2f853a0bf09e318e66067b8d3ce28aa544",
-      "pdf_sha256": "c74fa81e3215b45144ecfad4161f144b0073cca7207a6f5a2bf5e643ca8c1d18"
+      "pdf_sha256": "c74fa81e3215b45144ecfad4161f144b0073cca7207a6f5a2bf5e643ca8c1d18",
+      "allowed_findings": [
+        "page_overflow"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -2252,7 +2377,11 @@
       "source_url": "https://arxiv.org/e-print/0912.0902v2",
       "pdf_url": "https://arxiv.org/pdf/0912.0902v2",
       "source_sha256": "571770d51a6a33e8f8d526d08a0695311fccd5e2e846c32f1d9646fb1910927e",
-      "pdf_sha256": "6b6cc2f0fd3daa1da42506f42f05fe88425880b2806f864ceaab85fc606ab5c9"
+      "pdf_sha256": "6b6cc2f0fd3daa1da42506f42f05fe88425880b2806f864ceaab85fc606ab5c9",
+      "allowed_findings": [
+        "page_overflow",
+        "pdflatex_unique_token_coverage_below_threshold"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -2344,7 +2473,11 @@
       "source_url": "https://arxiv.org/e-print/1710.02926v4",
       "pdf_url": "https://arxiv.org/pdf/1710.02926v4",
       "source_sha256": "57a7acaa565f57895a25267c8805ffb25d669e645bf4f8fb9a466a6baea5d2c6",
-      "pdf_sha256": "dafaefd9a25e45d72575b35e40cbe13c06fcf4bfcd065966f7acc927f9a4ad32"
+      "pdf_sha256": "dafaefd9a25e45d72575b35e40cbe13c06fcf4bfcd065966f7acc927f9a4ad32",
+      "allowed_findings": [
+        "page_overflow",
+        "pdflatex_unique_token_coverage_below_threshold"
+      ]
     },
     {
       "min_oracle_tokens": 50,
@@ -2367,7 +2500,10 @@
       "source_url": "https://arxiv.org/e-print/1903.10075v1",
       "pdf_url": "https://arxiv.org/pdf/1903.10075v1",
       "source_sha256": "96709353e7779be23dc47c982c4582c99c779ca850a2c723562f101f4155c843",
-      "pdf_sha256": "99a6cf367d85c0805584840fce998bedcca9cf928b30f544ba22b516e3cf3331"
+      "pdf_sha256": "99a6cf367d85c0805584840fce998bedcca9cf928b30f544ba22b516e3cf3331",
+      "allowed_findings": [
+        "page_overflow"
+      ]
     },
     {
       "min_oracle_tokens": 50,

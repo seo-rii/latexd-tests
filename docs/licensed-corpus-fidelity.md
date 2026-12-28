@@ -140,6 +140,49 @@ A paper that misses a budget needs a reviewed `allowed_findings` entry. A
 manifest without `content_class_budgets` has no page gates. The aggregate
 recomputes every finding from the numbers and prints totals by class.
 
+### Reviewed findings of these gates
+
+43 of the 100 papers missed a budget when the gates were added, and carry the
+finding in `allowed_findings`:
+
+| Finding | Papers |
+| --- | ---: |
+| `page_overflow` | 28 |
+| `pdflatex_unique_token_coverage_below_threshold` | 11 |
+| `sparse_page` | 10 |
+| `token_count_ratio_below_budget` | 4 |
+| `sparse_first_page` | 3 |
+| `blank_page` | 0 |
+
+In 1506.02640 and 1704.05018 the overflow consists of labels in embedded
+figures. In the other 26 papers it is text that latexd set itself. The entry
+only names the finding, so a paper with one cut-off page may get more of them
+unnoticed. The number of pages is in the summary.
+
+These numbers come from a release build of latexd's main branch of 2026-12-28.
+The PDFs were exported by the preview daemon, which runs the same compiler
+driver as the oracle. They are not from a run of this harness, so the next full
+run should refresh them.
+
+### Older entries that these measurements contradict
+
+Seven older entries should be obsolete. Page one of the six papers with
+`first_page_raster_gross_failure` has the right size, and its ink is far above
+the limit of 0.01 for both ratios at 72 DPI. 1805.04405 is within its limit of
+100 pages.
+
+| Paper | Ink box ratio | Ink ratio | Pages (latexd/reference) |
+| --- | ---: | ---: | ---: |
+| 2302.13971 | 0.853 | 0.873 | 32/27 |
+| math/0609766 | 0.785 | 1.208 | 22/22 |
+| 1807.06209 | 0.810 | 0.641 | 87/73 |
+| 1207.7214 | 0.848 | 1.433 | 50/38 |
+| 1303.3997 | 0.832 | 0.982 | 3/3 |
+| 1012.2098 | 1.181 | 0.886 | 28/34 |
+| 1805.04405 | 0.874 | 1.159 | 92/81 |
+
+The entries stay until a full run of the harness confirms this.
+
 ## Page correspondence
 
 An inserted page can lower the ink overlap of every later page. The licensed
