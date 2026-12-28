@@ -40,7 +40,7 @@ jobs:
       - name: Wait for the expected module
         run: |
           [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          for attempt in $(seq 20); do
+          for _ in $(seq 20); do
             page=$(curl -fsSL --max-time 30 "$VIEWER_URL" || true)
             if [[ "$page" == *"wasi/latexd-wasi-$EXPECTED_SHA256.gzip.bin"* ]]; then exit 0; fi
             sleep 30
