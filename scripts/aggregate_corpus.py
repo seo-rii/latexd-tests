@@ -313,14 +313,14 @@ def markdown(result: dict) -> str:
                 f"| {data['unpaired_pdflatex_pages']} | {score} |"
             )
         lines.extend(["", "Page totals and medians cover scored PDFs only. Gates use the original page indices.", ""])
-    for name, count in result.get("findings", {}).items():
-        lines.append(f"- {count} with {name}")
     for change in result["rechecks"]:
         updated = change["recheck"]
         lines.append(f"- Rechecked {updated['arxiv_id']}{updated['version']} at `{updated['latexd_revision']}`")
     for case in result["cases"]:
         if case["unexpected_findings"]:
             lines.append(f"- {case['arxiv_id']}{case['version']} failed with {', '.join(case['unexpected_findings'])}")
+    for name, count in result.get("findings", {}).items():
+        lines.append(f"- {count} with {name}")
     return "\n".join(lines) + "\n"
 
 
