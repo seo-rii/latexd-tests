@@ -1,0 +1,87 @@
+name: Holdout corpus
+
+# Manual on purpose. Run it for a release or a milestone, see docs/holdout.md.
+on:
+  workflow_dispatch:
+    inputs:
+      latexd_ref:
+        description: latexd release tag or commit to measure
+        required: true
+        type: string
+      samples:
+        description: Timed runs per paper
+        required: false
+        default: 3
+        type: number
+
+permissions:
+  contents: read
+
+concurrency:
+  group: holdout
+
+jobs:
+  holdout:
+    name: Holdout totals
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+
+    steps:
+      - name: Check out test suite
+        uses: actions/checkout@v4
+        with:
+          path: suite
+          persist-credentials: false
+
+      - name: Check out latexd
+        uses: actions/checkout@v4
+        with:
+          repository: seo-rii/latexd
+          ref: ${{ inputs.latexd_ref }}
+          path: latexd
+          persist-credentials: false
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: latexd
+
+      - name: Install PDF and font oracles
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y poppler-utils texlive-fonts-recommended
+          test -n "$(kpsewhich cmr10.tfm)"
+          test -n "$(kpsewhich cmr10.pfb)"
+
+      - name: Validate harness
+        run: |
+          python3 -m unittest discover -s suite/tests -v
+          python3 suite/scripts/validate_manifest.py --manifest suite/corpus/holdout.json
+          python3 suite/scripts/audit_repository.py
+
+      # The command deletes the per-paper reports itself. Never upload them.
+      - name: Measure the holdout
+        shell: bash
+        env:
+          SAMPLES: ${{ inputs.samples }}
+        run: |
+          python3 suite/scripts/run_holdout.py --latexd latexd --samples "$SAMPLES" \
+            --corpus "$RUNNER_TEMP/holdout-corpus" \
+            --output "$RUNNER_TEMP/holdout.json" | tee "$RUNNER_TEMP/holdout.log"
+          sed -n '/^## Holdout corpus/,$p' "$RUNNER_TEMP/holdout.log" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload totals
+        uses: actions/upload-artifact@v4
+        with:
+          name: holdout-totals
+          path: ${{ runner.temp }}/holdout.json
+          if-no-files-found: error
+          retention-days: 90

@@ -33,6 +33,10 @@ harness and metadata only. The human-reviewed selection and reproducible pinning
 process are documented in
 [`docs/licensed-corpus-curation.md`](./docs/licensed-corpus-curation.md).
 
+A second set of 30 randomly drawn papers, [`corpus/holdout.json`](./corpus/holdout.json),
+is reported only as totals and is never used to debug. See
+[`docs/holdout.md`](./docs/holdout.md) for the selection and handling rules.
+
 ## Local use
 
 Prerequisites are Python 3.11+, a stable Rust toolchain, and Poppler utilities
@@ -431,6 +435,10 @@ published viewer: it must serve the WASI module with the digest of that build
 and import the smoke tier. A mismatch means that the last deployment failed or
 is older than main, or that the Rust release has changed since then. In the
 last case a new deployment resolves it.
+
+The holdout corpus runs only on manual request through
+[`holdout.yml`](./.github/workflows/holdout.yml) and reports totals without
+paper rows.
 
 Trusted pushes, weekly runs, manual runs, and `latexd-push` dispatches also run
 the renderer benchmark with three measured samples per renderer and paper.

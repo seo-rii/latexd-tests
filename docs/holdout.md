@@ -6,8 +6,8 @@ fits those papers. The holdout is a second set of 30 papers that nobody
 debugs. Its numbers show whether a fix also helps documents that nobody has
 looked at.
 
-This page was written before the first paper was drawn and before any holdout
-result existed.
+The selection and handling rules were committed before the first paper was
+drawn and before any holdout result existed.
 
 ## Selection rule
 
@@ -49,6 +49,10 @@ draw log, including rejected candidates.
 and PDF digest of each paper. A repeated draw can differ when arXiv changes its
 index. The pinned manifest is what counts.
 
+The set was drawn on 2026-12-28 with 56 attempts. Twelve candidates had their
+primary category outside the field, nine lacked a TeX source or a license, two
+had no usable main file and three months were empty.
+
 ## Handling rule
 
 - Only totals over the whole set are published. Reports have no row, title or
@@ -67,3 +71,31 @@ index. The pinned manifest is what counts.
 
 Thirty papers give a rough estimate. One paper moves a count by more than
 three percentage points, so read small differences between two runs as noise.
+
+## Running it
+
+Start the manual workflow [`holdout.yml`](../.github/workflows/holdout.yml)
+with the latexd release or commit, or run it locally from clean checkouts:
+
+```bash
+python3 scripts/run_holdout.py --latexd ../latexd --output artifacts/holdout.json
+```
+
+The command fetches the papers, runs the normal suite with the log captured and
+times three fresh `latexd render-ir` processes per paper after one warm-up. It
+then deletes the logs and the per-paper reports. The result has the same totals
+and medians as the full development run, so the two can be compared. It adds the
+number of papers per finding and the p50 and p95 of the per-paper median time.
+Findings do not make the command fail, because the holdout is a measurement and
+not a gate.
+
+The pins were made with
+
+```bash
+python3 scripts/draw_holdout.py
+python3 scripts/refresh_licensed_manifest.py \
+  --seed corpus/holdout.seed.json --manifest corpus/holdout.json
+```
+
+`draw_holdout.py` refuses to replace an existing draw. It sends one request
+every three seconds.

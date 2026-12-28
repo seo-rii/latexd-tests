@@ -35,6 +35,17 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("wasi/latexd-wasi-$EXPECTED_SHA256.gzip.bin", workflow)
         self.assertIn('--url "$VIEWER_URL" --expected-sha256 "$EXPECTED_SHA256"', workflow)
 
+    def test_holdout_is_manual_and_uploads_totals_only(self) -> None:
+        workflow = self.workflow("holdout.yml")
+
+        triggers = workflow.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertEqual(
+            [line for line in triggers.splitlines() if line[:2] == "  " and line[2] != " "],
+            ["  workflow_dispatch:"],
+        )
+        self.assertEqual(workflow.count("actions/upload-artifact"), 1)
+        self.assertIn("path: ${{ runner.temp }}/holdout.json\n", workflow)
+
 
 if __name__ == "__main__":
     unittest.main()
