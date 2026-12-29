@@ -361,6 +361,31 @@ EXPL3 = Case(
 )
 
 
+# This job exercises the installed LPeg grammar, independently of format
+# loading and font selection. The module entry point is not invoked.
+LUAOTFLOAD = r"""\catcode123=1
+\catcode125=2
+\directlua{
+  assert(require("luaotfload"))
+  assert(require("luaotfload-main"))
+  assert(require("lualibs"))
+  assert(require("luaotfload-parsers")())
+  local p=luaotfload.parsers.font_request
+  local r=lpeg.match(p,"file:lmroman10-regular.otf:mode=node;script=latn;+liga")
+  assert(r.lookup=="file" and r.name=="lmroman10-regular.otf")
+  assert(r.features.mode=="node" and r.features.script=="latn" and r.features.liga==true)
+  texio.write_nl("LUA-CHECK["..r.lookup.." "..r.name.." "..r.features.mode.." "..r.features.script.." "..tostring(r.features.liga).."]")
+  r=lpeg.match(p,"name:Latin Modern Roman:mode=harf")
+  assert(r.lookup=="name" and r.name=="Latin Modern Roman" and r.features.mode=="harf")
+  texio.write_nl("LUA-CHECK["..r.lookup.." "..r.name.." "..r.features.mode.."]")
+  r=lpeg.match(p,"[demo.otf]:+kern")
+  assert(r.lookup=="path" and r.name=="demo.otf" and r.features.kern==true)
+  texio.write_nl("LUA-CHECK["..r.lookup.." "..r.name.." "..tostring(r.features.kern).."]")
+}
+\end
+"""
+
+
 def run_tex(command: list[str], directory: Path, filename: str, timeout: int) -> bytes:
     status, _, output = call([*command, filename], directory, timeout)
     transcript = (directory / filename).with_suffix(".log")
@@ -428,6 +453,18 @@ def lualatex_log(path: Path, output: bytes, *, engine: bool, expect_pages: bool 
     elif "no pages of output" not in log.lower() or any(path.parent.glob("*.pdf")) or any(path.parent.glob("*.dvi")):
         raise RuntimeError(f"expected no pages for {path.name}")
     return log
+
+
+def luaotfload_requests(init: list[str], directory: Path, timeout: int, *, engine: bool) -> None:
+    directory.mkdir()
+    (directory / "requests.tex").write_text(LUAOTFLOAD, encoding="ascii")
+    command = [*init, "--lua-large-modules"] if engine else init
+    output = run_tex(command, directory, "requests.tex", timeout)
+    log = lualatex_log(directory / "requests.log", output, engine=engine)
+    markers = re.findall(r"^LUA-CHECK\[([^\]\n]*)\]", log, re.MULTILINE)
+    expected = ["file lmroman10-regular.otf node latn true", "name Latin Modern Roman harf", "path demo.otf true"]
+    if markers != expected:
+        raise RuntimeError(f"expected luaotfload requests {expected}, got {markers}")
 
 
 def lualatex_format(
@@ -623,6 +660,7 @@ def main() -> int:
     parser.add_argument("--luahbtex", default="luahbtex", help="reference executable for --lualatex-format")
     parser.add_argument("--ltluatex", action="store_true", help="load the LaTeX base module over luatex.ini")
     parser.add_argument("--expl3", action="store_true", help="run an installed expl3 Lua command on plain TeX")
+    parser.add_argument("--luaotfload", action="store_true", help="check installed luaotfload request parsing in INITEX")
     parser.add_argument("--bare", action="store_true", help="let INITEX inputs enable their own extension commands")
     parser.add_argument("--modules", action="store_true", help="also load and reuse local Lua modules")
     parser.add_argument("--scanners", action="store_true", help="also scan TeX arguments from a Lua function")
@@ -680,6 +718,18 @@ def main() -> int:
                     break
             else:
                 print(f"{case.name}: matched {len(case.lines)} page(s), writes and log markers")
+    if args.luaotfload:
+        with tempfile.TemporaryDirectory(prefix="luatex-requests-") as tmp:
+            matched = True
+            for side, (init, _) in commands.items():
+                try:
+                    luaotfload_requests(init, Path(tmp) / side, args.timeout or 30, engine=side == "engine")
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                    print(f"luaotfload ({side}): {error}", file=sys.stderr)
+                    failed = True
+                    matched = False
+            if matched:
+                print("luaotfload: matched file, name and path requests with the installed parser")
     if args.dvi:
         with tempfile.TemporaryDirectory(prefix="luatex-dvi-") as tmp:
             documents = {}

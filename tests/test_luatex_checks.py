@@ -564,6 +564,71 @@ class LuaTeXChecks(unittest.TestCase):
                 self.assertEqual(checks.main(), int(bool(issue)))
                 self.assertEqual(jobs, ["reference", "engine"])
 
+    def test_installed_luaotfload_parser_in_separate_initex_jobs(self):
+        argv = ["check", "--texrun", sys.executable, "--luatex", sys.executable, "--luaotfload", "--timeout", "71"]
+        markers = [
+            "LUA-CHECK[file lmroman10-regular.otf node latn true]",
+            "LUA-CHECK[name Latin Modern Roman harf]",
+            "LUA-CHECK[path demo.otf true]",
+        ]
+        for issue in ("", "reference", "engine", "missing", "wrong", "duplicate", "order", "history", "page", "error"):
+            jobs = []
+
+            def call(command, directory, timeout):
+                side = directory.name
+                jobs.append(side)
+                self.assertEqual(timeout, 71)
+                self.assertEqual(command[-1], "requests.tex")
+                self.assertEqual([p.name for p in directory.iterdir()], ["requests.tex"])
+                if side == "reference":
+                    self.assertIn("-ini", command)
+                    self.assertNotIn("--lua-large-modules", command)
+                else:
+                    self.assertEqual(command[1:4], ["--program", "luatex", "--ini"])
+                    self.assertEqual(command.count("--lua-large-modules"), 1)
+                source = (directory / "requests.tex").read_text(encoding="ascii")
+                for package in ("luaotfload", "luaotfload-main", "lualibs", "luaotfload-parsers"):
+                    self.assertIn(f'require("{package}")', source)
+                self.assertIn('require("luaotfload-parsers")()', source)
+                self.assertIn("luaotfload.parsers.font_request", source)
+                self.assertNotIn("luaotfload.main(", source)
+                self.assertNotIn("package.loaded", source)
+                for request in ("file:lmroman10-regular.otf:mode=node;script=latn;+liga",
+                                "name:Latin Modern Roman:mode=harf", "[demo.otf]:+kern"):
+                    self.assertIn(f'lpeg.match(p,"{request}")', source)
+                events = markers.copy()
+                if issue == "missing":
+                    events.pop()
+                elif issue == "wrong":
+                    events[0] = events[0].replace("true", "false")
+                elif issue == "duplicate":
+                    events.append(events[-1])
+                elif issue == "order":
+                    events.reverse()
+                elif issue == "page":
+                    (directory / "requests.pdf").write_bytes(b"page")
+                elif issue == "error":
+                    events.append("! module failed")
+                events.append("No pages of output.")
+                (directory / "requests.log").write_text("\n".join(events), encoding="ascii")
+                return int(issue == side), 0, b"history 1\n" if issue == "history" else b"history 0\n"
+
+            out, err = io.StringIO(), io.StringIO()
+            with (
+                self.subTest(issue=issue),
+                patch.object(sys, "argv", argv),
+                patch.object(checks, "CASES", ()),
+                patch.object(checks, "call", call),
+                redirect_stdout(out), redirect_stderr(err),
+            ):
+                self.assertEqual(checks.main(), int(bool(issue)), err.getvalue())
+                self.assertEqual(jobs, ["reference", "engine"])
+                if issue:
+                    self.assertNotIn("luaotfload: matched", out.getvalue())
+                    self.assertIn("luaotfload (", err.getvalue())
+                else:
+                    self.assertIn("luaotfload: matched", out.getvalue())
+
     def test_deferred_lua_reads_each_shipouts_registers(self):
         expected = b"LUA-CHECK[copy 1 9]\nLUA-CHECK[copy 2 13]\nLUA-CHECK[total 2]\n"
         for log in (expected, expected.replace(b"1 9", b"1 3"), expected.replace(b"2 13", b"2 9"),

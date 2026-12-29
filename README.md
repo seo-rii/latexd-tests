@@ -661,6 +661,24 @@ final `twopage.aux` bytes. The checker compares both rendered pages and
 their text, including an equation and the page numbers. It allows spacing
 differences around extracted superscripts.
 
+### Installed luaotfload request parser
+
+```sh
+python3 scripts/run_luatex_checks.py --texrun ../latexd/target/debug/examples/texrun --luaotfload
+```
+
+With TeX Live 2023's `luaotfload` and `lualibs` installed, this adds a separate
+INITEX job to the default checks. Only the extra texrun process receives
+`--lua-large-modules`. Both engines must load the installed Lua modules and
+match three requests using the package's LPeg grammar. The checker verifies
+the file lookup with node mode, Latin script and ligatures, a family name
+with HarfBuzz mode, and a bracketed path with kerning enabled. Both jobs
+must report all three results in order and produce no pages. The texrun
+job must also report history zero.
+
+This tests parsing in isolation. It skips `luaotfload.main()`, font database
+initialization and typesetting. Use `--opentype` for the rendered article.
+
 ### OpenType in LuaLaTeX
 
 ```sh
