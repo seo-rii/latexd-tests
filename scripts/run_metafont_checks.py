@@ -84,6 +84,22 @@ for i=1 upto 4:
 endfor
 end
 """),
+    "curves": (4, """mode_setup;
+font_size 10pt#;
+beginchar("A",8pt#,7pt#,2pt#);
+  fill origin..controls (2,2) and (4,4)..(6,6)--(0,6)--cycle;
+endchar;
+beginchar("B",8pt#,7pt#,2pt#);
+  fill origin..controls (0,8) and (8,8)..(8,0)--cycle;
+endchar;
+beginchar("C",8pt#,7pt#,2pt#);
+  fill origin--(8,0)..controls (4,8)..cycle;
+endchar;
+beginchar("D",8pt#,7pt#,2pt#);
+  fill origin..controls (0,8) and (8,8)..(8,0)..controls (8,-8) and (0,-8)..cycle;
+endchar;
+end
+"""),
     "slopes": (128, """mode_setup;
 font_size 10pt#;
 for a=1 upto 8:

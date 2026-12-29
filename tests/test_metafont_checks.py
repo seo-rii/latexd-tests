@@ -46,7 +46,7 @@ class BrowserMetafontChecks(unittest.TestCase):
     def test_same_source_independent_compilers_and_decoded_pixels(self):
         self.assertEqual(self.compare(), ["node", "mf", "pkcheck"])
         self.assertEqual(checks.RESOLUTIONS, (300, 600, 720, 1200))
-        self.assertEqual(sum(count for count, _ in checks.PROGRAMS.values()), 154)
+        self.assertEqual(sum(count for count, _ in checks.PROGRAMS.values()), 158)
         self.assertEqual(checks.PROGRAMS["slopes"][0], 128)
 
     def test_tfm_byte_difference_missing_bytes_and_empty_outputs(self):
