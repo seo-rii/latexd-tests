@@ -378,6 +378,42 @@ python3 scripts/run_browser_suite.py --tier full --case 1412.6980 \
   --output artifacts/wrapper-edits.json
 ```
 
+### Local Chromium recheck on latexd 3207330d
+
+The browser-only build of `3207330da1903d0d0f8765d3d38ede373a5f9814`
+used Chromium 145.0.7632.6 at 1440 × 1000. The runner from `4d4c8a6`
+and aggregator `9ceac4c` checked three full-tier shards, the original
+71/100 import baseline and a separate import-only retry. The initial
+measurements agreed for all 29 previous failures. Even across the two
+viewer builds in this section and the next, all 100 projects retained
+their page counts, PDF lengths, painted page counts, page sizes and
+diagnostic counts.
+
+| Check | Previous failures | Full development tier |
+| --- | ---: | ---: |
+| Automatic import and PDF export | 29/29 | 100/100 |
+| Sampled pages displaying content | 87/87 | 300/300 |
+| Page sizes matching the downloaded PDF | 2,026/2,026 | 4,160/4,160 |
+| Uncaught page errors | 0 | 0 |
+| Projects with compiler diagnostics | 29 | 99 |
+| Visible edits | 58/58 | 200/200 |
+| Edit to visible, median | 2,547.4 ms | 1,776.0 ms |
+| Edit to visible, p95 | 39,857.9 ms | 14,333.5 ms |
+
+The maximum size error was 0.000015 pt. These timings include contention
+with concurrent builds. The counts check viewer behavior. They do not
+establish typesetting agreement with the original papers.
+
+In a separate `1412.6980v9` trial, 15 pages appeared first and 10 range
+edits alternated between 14 and 15 pages. All 160 preview and 160 export
+comparisons passed the source-page checks without diagnostics. Median
+time to visible was 536.6 ms and p95 was 976.9 ms.
+
+The WASI digest was
+`9da78f90a9b9d6c63f153290f6ee5499603a76f552b48378e7f93c48f38ee1ec`
+and the viewer digest was
+`41ed8ccddbc552609585c95740489185c918a779b19558bef216d377f651d428`.
+
 ### Local Chromium recheck on latexd 33ceaf77
 
 The browser-only build of `33ceaf777753e7081b109c59e1081ee62978c836`
