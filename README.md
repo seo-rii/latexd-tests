@@ -541,6 +541,24 @@ Modern, EC and LaTeX fonts. The full comparison expects 36 fonts and 4,058
 glyphs. Missing fonts, incomplete conversions and mismatches fail the run.
 All generated files stay in temporary directories.
 
+### Run METAFONT source in the viewer
+
+Use Node 22.24 or another release with TypeScript stripping, the same
+`pkcheck` binary and TeX Live's `mf`. No browser bundle is required.
+
+```sh
+python3 scripts/run_metafont_checks.py --latexd ../latexd --pkcheck ../latexd/target/debug/examples/pkcheck --slopes
+```
+
+The harness runs the viewer's TypeScript interpreter before invoking `mf`
+in a new directory for each program and resolution. The TFM files must
+match byte for byte. `pkcheck` compares the decoded PK with the glyphs
+from the reference GF. Six programs cover fills, erasing, pens, loops,
+dimensions and cubic contours with explicit controls. At four resolutions
+they yield 24 fonts and 120 glyphs. `--slopes` adds 128 small triangles
+per resolution for a total of 28 fonts and 632 glyphs. Arbitrary slopes
+and curved pen strokes can still differ from METAFONT.
+
 ## LuaTeX INITEX checks
 
 Run seven small synthetic jobs locally with installed LuaTeX, Computer Modern
@@ -641,6 +659,22 @@ the section and page references, and both engines must write identical
 final `twopage.aux` bytes. The checker compares both rendered pages and
 their text, including an equation and the page numbers. It allows spacing
 differences around extracted superscripts.
+
+### OpenType in LuaLaTeX
+
+```sh
+cargo build --locked --manifest-path ../latexd/Cargo.toml -p tex-engine --features luatex,opentype --example texrun
+python3 scripts/run_luatex_checks.py --texrun ../latexd/target/debug/examples/texrun --bare --opentype
+```
+
+`--opentype` includes `--lualatex-format` and requires Latin Modern and
+`pdffonts`. The extra article requests LMRoman10-Regular at 16pt by
+filename and PostScript name. Both outputs must embed that design with
+Unicode maps. The harness checks the current font, the width and glyph
+index of A, the em size, extracted text including an accent, ligatures
+and an em dash, and the rendered page. This tests explicit requests.
+The reference uses `luaotfload`. The target uses its native shaper and
+can still report an OT1 fallback during kernel initialization.
 
 ## Renderer benchmark
 
