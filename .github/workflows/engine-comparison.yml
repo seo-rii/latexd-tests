@@ -65,10 +65,11 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends poppler-utils mupdf-tools \
-            cm-super lmodern tex-gyre texlive-bibtex-extra texlive-fonts-extra \
+            cm-super feynmf lmodern tex-gyre texlive-bibtex-extra texlive-fonts-extra \
             texlive-fonts-recommended texlive-latex-extra texlive-latex-recommended \
             texlive-pictures texlive-plain-generic texlive-publishers texlive-science
           test -n "$(kpsewhich pdflatex.ini)"
+          test -n "$(kpsewhich feynmp.sty)"
 
       # Only counts and times are printed and uploaded. The holdout has totals only.
       - name: Compare

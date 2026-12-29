@@ -48,6 +48,8 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_engine_comparison_is_manual_and_uploads_counts_only(self) -> None:
         workflow = self.workflow("engine-comparison.yml")
+        self.assertIn(" feynmf ", workflow)
+        self.assertIn("kpsewhich feynmp.sty", workflow)
 
         triggers = workflow.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
         self.assertEqual(

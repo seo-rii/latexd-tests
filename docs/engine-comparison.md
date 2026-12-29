@@ -14,6 +14,12 @@ This needs a TeX Live installation with `pdflatex`, BibTeX and the packages of t
 papers, a Rust toolchain, Poppler and MuPDF tools. Use `--case`, `--shard-index` and
 `--shard-count` to select development papers. `--jobs` sets the number of workers.
 
+On Ubuntu 24.04 include the `feynmf` package and check that
+`kpsewhich feynmp.sty` succeeds. This lets the two programs typeset all
+33 pages of the public case `1803.09742`. In an isolated TeX Live 2023
+comparison the pages, logs and auxiliary files agreed and all three edit
+trials matched fresh runs. The test does not run an external drawing tool.
+
 ## What is compared
 
 Both programs typeset a copy of the sources three times without shell escape and
