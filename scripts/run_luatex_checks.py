@@ -399,6 +399,23 @@ Hello, LuaLaTeX! Answer \directlua{tex.sprint(6*7)}.
 """
 
 
+LUALATEX_TWOPAGE = r"""\documentclass{article}
+\begin{document}
+\section{Second pass}\label{sec:test}
+A local module returns \directlua{tex.sprint(require("localmod").value())}.
+The equation is \(x^2 + y^2 = z^2\).
+\newpage
+\section{References}
+See Section~\ref{sec:test} on page~\pageref{sec:test}.
+The module now returns \directlua{tex.sprint(require("localmod").value())}.
+\end{document}
+"""
+
+LOCAL_MODULE = """local count=0
+return {value=function() count=count+1 return 40+count end}
+"""
+
+
 def lualatex_log(path: Path, output: bytes, *, engine: bool, expect_pages: bool = False) -> str:
     if engine and re.findall(rb"\bhistory (\d+)\s*$", output, re.MULTILINE) != [b"0"]:
         raise RuntimeError(f"expected a spotless texrun job for {path.name} (history 0)")
@@ -443,7 +460,38 @@ def lualatex_article(restore: list[str], directory: Path, timeout: int, *, engin
     markers = re.findall(r"LUA-CHECK\[([^\]]*)\]", log.replace("\n", ""))
     if markers != ["article 42"]:
         raise RuntimeError(f"expected article 42, got {markers}")
-    return check_pdf(directory / "article.pdf", ("Hello, LuaLaTeX! Answer 42. 1",), words=True)[0]
+    return check_pdf(directory / "article.pdf", ("Hello, LuaLaTeX! Answer 42. 1",), normalize=article_words)[0]
+
+
+def article_words(page: str) -> str:
+    # Poppler may separate the superscripts from their bases with spaces.
+    words = " ".join(page.split())
+    return re.sub(r"x\s*2\s*\+\s*y\s*2\s*=\s*z\s*2\s*\.", "x2+y2=z2.", words)
+
+
+def lualatex_twopage(
+    restore: list[str], directory: Path, timeout: int, *, engine: bool,
+) -> tuple[bytes, list[GrayscaleRaster]]:
+    (directory / "twopage.tex").write_text(LUALATEX_TWOPAGE, encoding="ascii")
+    (directory / "localmod.lua").write_text(LOCAL_MODULE, encoding="ascii")
+    aux = directory / "twopage.aux"
+    log_path = directory / "twopage.log"
+    pdf = directory / "twopage.pdf"
+    for number in (1, 2):
+        # Only the auxiliary file should carry state between these processes.
+        log_path.unlink(missing_ok=True)
+        pdf.unlink(missing_ok=True)
+        output = run_tex(restore, directory, "twopage.tex", timeout)
+        log = lualatex_log(log_path, output, engine=engine, expect_pages=True)
+        if not aux.is_file() or not aux.stat().st_size:
+            raise RuntimeError(f"missing or empty twopage.aux on pass {number}")
+        if number == 2 and re.search(r"undefined references?|reference\b.*?\bundefined", log, re.I):
+            raise RuntimeError("undefined reference on the second pass")
+    expected = (
+        "1 Second pass A local module returns 41. The equation is x2+y2=z2. 1",
+        "2 References See Section 1 on page 1. The module now returns 42. 2",
+    )
+    return aux.read_bytes(), check_pdf(pdf, expected, normalize=article_words)
 
 
 def typeset(
@@ -476,18 +524,18 @@ def typeset(
     return check_pdf(directory / "check.pdf", case.lines)
 
 
-def check_pdf(pdf: Path, expected: tuple[str, ...], *, words: bool = False) -> list[GrayscaleRaster]:
+def check_pdf(
+    pdf: Path, expected: tuple[str, ...], *, normalize: Callable[[str], str] = str.strip,
+) -> list[GrayscaleRaster]:
     if not pdf.is_file() or not pdf.stat().st_size:
         raise RuntimeError(f"missing or empty {pdf.name}")
-    pages = pictures(pdf, pdf.parent / "pages")
+    pages = pictures(pdf, pdf.parent / f"{pdf.stem}-pages")
     if len(pages) != len(expected):
         raise RuntimeError(f"expected {len(expected)} pages, got {len(pages)}")
     if any(not page.pixels or min(page.pixels) >= DARK for page in pages):
         raise RuntimeError("blank page")
     text = decode(["pdftotext", "-enc", "UTF-8", str(pdf), "-"]).decode()
-    labels = tuple(page.strip() for page in text.removesuffix("\f").split("\f"))
-    if words:
-        labels = tuple(" ".join(page.split()) for page in labels)
+    labels = tuple(normalize(page) for page in text.removesuffix("\f").split("\f"))
     if labels != expected:
         raise RuntimeError(f"expected PDF text {expected}, got {labels}")
     return pages
@@ -525,7 +573,7 @@ def main() -> int:
     parser.add_argument("--dvi", action="store_true", help="also compare a standard DVI file byte for byte")
     parser.add_argument("--plain", action="store_true", help="also dump and reload installed plain.tex")
     parser.add_argument("--luatex-format", action="store_true", help="also build and restore the installed luatex.ini")
-    parser.add_argument("--lualatex-format", action="store_true", help="also build LuaLaTeX and compare an article")
+    parser.add_argument("--lualatex-format", action="store_true", help="also build LuaLaTeX and compare two articles")
     parser.add_argument("--luahbtex", default="luahbtex", help="reference executable for --lualatex-format")
     parser.add_argument("--ltluatex", action="store_true", help="load the LaTeX base module over luatex.ini")
     parser.add_argument("--expl3", action="store_true", help="run an installed expl3 Lua command on plain TeX")
@@ -615,24 +663,38 @@ def main() -> int:
         with tempfile.TemporaryDirectory(prefix="lualatex-") as tmp:
             releases = {}
             articles = {}
+            auxiliary = {}
+            twopage = {}
             for side, (init, restore) in builders.items():
                 directory = Path(tmp) / side
                 timeout = args.timeout or 600
                 try:
                     releases[side] = lualatex_format(init, restore, directory, timeout, engine=side == "engine")
                     articles[side] = lualatex_article(restore, directory, timeout, engine=side == "engine")
+                    auxiliary[side], twopage[side] = lualatex_twopage(
+                        restore, directory, timeout, engine=side == "engine",
+                    )
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
                     print(f"lualatex-format ({side}): {error}", file=sys.stderr)
                     failed = True
-            if len(articles) == 2:
+            if len(twopage) == 2:
                 if releases["reference"] != releases["engine"]:
                     print(f"lualatex-format: kernel releases differ {releases}", file=sys.stderr)
                     failed = True
                 elif not same_picture(articles["reference"], articles["engine"]):
                     print("lualatex-format: article page size or ink differs", file=sys.stderr)
                     failed = True
+                elif auxiliary["reference"] != auxiliary["engine"]:
+                    print("lualatex-format: twopage.aux bytes differ", file=sys.stderr)
+                    failed = True
                 else:
-                    print(f"lualatex-format: restored LaTeX2e <{releases['engine']}>, matched one article page")
+                    for number, (left, right) in enumerate(zip(twopage["reference"], twopage["engine"]), 1):
+                        if not same_picture(left, right):
+                            print(f"lualatex-format: twopage page {number} size or ink differs", file=sys.stderr)
+                            failed = True
+                            break
+                    else:
+                        print(f"lualatex-format: restored LaTeX2e <{releases['engine']}>, matched 3 pages and .aux")
     return int(failed)
 
 

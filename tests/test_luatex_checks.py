@@ -332,6 +332,7 @@ class LuaTeXChecks(unittest.TestCase):
                 patch.object(checks, "CASES", ()),
                 patch.object(checks, "call", call),
                 patch.object(checks, "lualatex_article", return_value=INK) as article,
+                patch.object(checks, "lualatex_twopage", return_value=(b"aux", [INK, INK])),
                 redirect_stdout(io.StringIO()), redirect_stderr(errors),
             ):
                 self.assertEqual(checks.main(), int(bool(issue)), errors.getvalue())
@@ -392,6 +393,7 @@ class LuaTeXChecks(unittest.TestCase):
                 patch.object(sys, "argv", argv),
                 patch.object(checks, "CASES", ()),
                 patch.object(checks, "lualatex_format", boot),
+                patch.object(checks, "lualatex_twopage", return_value=(b"aux", [INK, INK])),
                 patch.object(checks, "call", call),
                 patch.object(checks, "pictures", pictures),
                 patch.object(checks, "decode", return_value=text),
@@ -401,6 +403,88 @@ class LuaTeXChecks(unittest.TestCase):
                 self.assertFalse(jobs)
                 if issue in ("size", "ink"):
                     self.assertIn("article page size or ink differs", errors.getvalue())
+                elif issue:
+                    self.assertIn("lualatex-format (engine)", errors.getvalue())
+
+    def test_lualatex_two_pass_article_requires_local_lua_state_and_resolved_references(self):
+        argv = ["check", "--texrun", sys.executable, "--luatex", sys.executable,
+                "--luahbtex", sys.executable, "--lualatex-format"]
+        for issue in ("", "history1", "history2", "error1", "error2", "empty1", "empty2", "missing",
+                      "undefined", "no_pdf", "no_log", "aux", "first", "second", "reference",
+                      "formula", "footer", "blank", "lost", "ink1", "ink2"):
+            commands = {}
+            passes = {}
+
+            def boot(init, restore, directory, timeout, *, engine):
+                directory.mkdir()
+                commands[directory] = restore
+                passes[directory.name] = 0
+                return "2023-11-01"
+
+            def call(command, directory, timeout):
+                self.assertEqual(command, [*commands[directory], "twopage.tex"])
+                self.assertIn(r"\pageref{sec:test}", (directory / "twopage.tex").read_text(encoding="ascii"))
+                self.assertIn("return 40+count", (directory / "localmod.lua").read_text(encoding="ascii"))
+                passes[directory.name] += 1
+                number = passes[directory.name]
+                problem = issue if directory.name == "engine" else ""
+                aux = directory / "twopage.aux"
+                if number == 1:
+                    self.assertFalse(aux.exists())
+                    aux.write_bytes(directory.name.encode())
+                else:
+                    self.assertEqual(aux.read_bytes(), directory.name.encode())
+                    aux.write_bytes(b"final\r\n" if problem == "aux" else b"final\n")
+                if problem == f"empty{number}":
+                    aux.write_bytes(b"")
+                if number == 2 and problem == "missing":
+                    aux.unlink()
+                log = "Output written on twopage.pdf (2 pages).\n"
+                if number == 1 or problem == "undefined":
+                    log += "LaTeX Warning: There were undefined references.\n"
+                if problem == f"error{number}":
+                    log += "! Lua error\n"
+                if number == 1 or problem != "no_log":
+                    (directory / "twopage.log").write_text(log, encoding="ascii")
+                if number == 1 or problem != "no_pdf":
+                    (directory / "twopage.pdf").write_bytes(b"pages")
+                return 0, 0, b"history 1\n" if problem == f"history{number}" else b"history 0\n"
+
+            def pictures(pdf, output):
+                self.assertEqual(output.name, "twopage-pages")
+                if issue == "blank":
+                    return [INK, BLANK]
+                if issue == "lost":
+                    return [INK]
+                if issue in ("ink1", "ink2") and pdf.parent.name == "engine":
+                    return [SHIFTED, INK] if issue == "ink1" else [INK, SHIFTED]
+                return [INK, INK]
+
+            text = (b"1\nSecond pass\nA local module returns 41. The equation is x2 + y 2 = z 2 .\n\n1\n\f"
+                    b"2\nReferences\nSee Section 1 on page 1. The module now returns 42.\n\n2\n\f")
+            changes = {"first": (b"41", b"42"), "second": (b"42", b"41"), "reference": (b"page 1", b"page 2"),
+                       "formula": (b"x2", b"x3"), "footer": (b"2\n\f", b"1\n\f")}
+            if issue in changes:
+                text = text.replace(*changes[issue])
+            errors = io.StringIO()
+            with (
+                self.subTest(issue=issue),
+                patch.object(sys, "argv", argv),
+                patch.object(checks, "CASES", ()),
+                patch.object(checks, "lualatex_format", boot),
+                patch.object(checks, "lualatex_article", return_value=INK),
+                patch.object(checks, "call", call),
+                patch.object(checks, "pictures", pictures),
+                patch.object(checks, "decode", return_value=text),
+                redirect_stdout(io.StringIO()), redirect_stderr(errors),
+            ):
+                self.assertEqual(checks.main(), int(bool(issue)), errors.getvalue())
+                self.assertEqual(passes["reference"], 2)
+                self.assertEqual(passes["engine"], 1 if issue in ("history1", "error1", "empty1") else 2)
+                if issue == "aux":
+                    self.assertIn("twopage.aux bytes differ", errors.getvalue())
+                elif issue in ("ink1", "ink2"):
+                    self.assertIn(f"page {issue[-1]} size or ink differs", errors.getvalue())
                 elif issue:
                     self.assertIn("lualatex-format (engine)", errors.getvalue())
 

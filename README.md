@@ -634,6 +634,14 @@ in the PDF, the page number and matching page size and ink at 50 DPI.
 Font fallback warnings are allowed. A job may use OT1 Computer Modern
 when the OpenType font loader is unavailable.
 
+The final job runs a two-page article twice with the same format and
+working directory. A local Lua module increments a private counter across
+pages. Its two calls must print 41 and 42. The second pass must resolve
+the section and page references, and both engines must write identical
+final `twopage.aux` bytes. The checker compares both rendered pages and
+their text, including an equation and the page numbers. It allows spacing
+differences around extracted superscripts.
+
 ## Renderer benchmark
 
 [`corpus/render-benchmarks-cc0.json`](./corpus/render-benchmarks-cc0.json)
