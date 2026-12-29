@@ -391,13 +391,24 @@ LUALATEX_BOOT = r"""\makeatletter
 """
 
 
-def lualatex_log(path: Path, output: bytes, *, engine: bool) -> str:
+LUALATEX_ARTICLE = r"""\documentclass{article}
+\begin{document}
+\directlua{texio.write_nl("LUA-CHECK[article 42]")}
+Hello, LuaLaTeX! Answer \directlua{tex.sprint(6*7)}.
+\end{document}
+"""
+
+
+def lualatex_log(path: Path, output: bytes, *, engine: bool, expect_pages: bool = False) -> str:
     if engine and re.findall(rb"\bhistory (\d+)\s*$", output, re.MULTILINE) != [b"0"]:
         raise RuntimeError(f"expected a spotless texrun job for {path.name} (history 0)")
     log = path.read_text(encoding="utf-8", errors="replace")
     if re.search(r"^! ", log, re.MULTILINE):
         raise RuntimeError(f"TeX error in {path.name}")
-    if "no pages of output" not in log.lower() or any(path.parent.glob("*.pdf")) or any(path.parent.glob("*.dvi")):
+    if expect_pages:
+        if "no pages of output" in log.lower():
+            raise RuntimeError(f"expected a page for {path.name}")
+    elif "no pages of output" not in log.lower() or any(path.parent.glob("*.pdf")) or any(path.parent.glob("*.dvi")):
         raise RuntimeError(f"expected no pages for {path.name}")
     return log
 
@@ -423,6 +434,16 @@ def lualatex_format(
     if markers != [f"LaTeX {kernel[1]}", "answer 42"]:
         raise RuntimeError(f"expected restored LaTeX {kernel[1]} and answer 42, got {markers}")
     return kernel[1]
+
+
+def lualatex_article(restore: list[str], directory: Path, timeout: int, *, engine: bool) -> GrayscaleRaster:
+    (directory / "article.tex").write_text(LUALATEX_ARTICLE, encoding="ascii")
+    output = run_tex(restore, directory, "article.tex", timeout)
+    log = lualatex_log(directory / "article.log", output, engine=engine, expect_pages=True)
+    markers = re.findall(r"LUA-CHECK\[([^\]]*)\]", log.replace("\n", ""))
+    if markers != ["article 42"]:
+        raise RuntimeError(f"expected article 42, got {markers}")
+    return check_pdf(directory / "article.pdf", ("Hello, LuaLaTeX! Answer 42. 1",), words=True)[0]
 
 
 def typeset(
@@ -452,18 +473,23 @@ def typeset(
     if tuple(markers) != case.markers:
         raise RuntimeError(f"expected log markers {case.markers}, got {markers}")
 
-    pdf = directory / "check.pdf"
+    return check_pdf(directory / "check.pdf", case.lines)
+
+
+def check_pdf(pdf: Path, expected: tuple[str, ...], *, words: bool = False) -> list[GrayscaleRaster]:
     if not pdf.is_file() or not pdf.stat().st_size:
-        raise RuntimeError("missing or empty check.pdf")
-    pages = pictures(pdf, directory / "pages")
-    if len(pages) != len(case.lines):
-        raise RuntimeError(f"expected {len(case.lines)} pages, got {len(pages)}")
+        raise RuntimeError(f"missing or empty {pdf.name}")
+    pages = pictures(pdf, pdf.parent / "pages")
+    if len(pages) != len(expected):
+        raise RuntimeError(f"expected {len(expected)} pages, got {len(pages)}")
     if any(not page.pixels or min(page.pixels) >= DARK for page in pages):
         raise RuntimeError("blank page")
     text = decode(["pdftotext", "-enc", "UTF-8", str(pdf), "-"]).decode()
     labels = tuple(page.strip() for page in text.removesuffix("\f").split("\f"))
-    if labels != case.lines:
-        raise RuntimeError(f"expected PDF text {case.lines}, got {labels}")
+    if words:
+        labels = tuple(" ".join(page.split()) for page in labels)
+    if labels != expected:
+        raise RuntimeError(f"expected PDF text {expected}, got {labels}")
     return pages
 
 
@@ -499,7 +525,7 @@ def main() -> int:
     parser.add_argument("--dvi", action="store_true", help="also compare a standard DVI file byte for byte")
     parser.add_argument("--plain", action="store_true", help="also dump and reload installed plain.tex")
     parser.add_argument("--luatex-format", action="store_true", help="also build and restore the installed luatex.ini")
-    parser.add_argument("--lualatex-format", action="store_true", help="also dump and boot the installed lualatex.ini")
+    parser.add_argument("--lualatex-format", action="store_true", help="also build LuaLaTeX and compare an article")
     parser.add_argument("--luahbtex", default="luahbtex", help="reference executable for --lualatex-format")
     parser.add_argument("--ltluatex", action="store_true", help="load the LaTeX base module over luatex.ini")
     parser.add_argument("--expl3", action="store_true", help="run an installed expl3 Lua command on plain TeX")
@@ -588,20 +614,25 @@ def main() -> int:
         }
         with tempfile.TemporaryDirectory(prefix="lualatex-") as tmp:
             releases = {}
+            articles = {}
             for side, (init, restore) in builders.items():
+                directory = Path(tmp) / side
+                timeout = args.timeout or 600
                 try:
-                    releases[side] = lualatex_format(
-                        init, restore, Path(tmp) / side, args.timeout or 600, engine=side == "engine",
-                    )
+                    releases[side] = lualatex_format(init, restore, directory, timeout, engine=side == "engine")
+                    articles[side] = lualatex_article(restore, directory, timeout, engine=side == "engine")
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
                     print(f"lualatex-format ({side}): {error}", file=sys.stderr)
                     failed = True
-            if len(releases) == 2:
+            if len(articles) == 2:
                 if releases["reference"] != releases["engine"]:
                     print(f"lualatex-format: kernel releases differ {releases}", file=sys.stderr)
                     failed = True
+                elif not same_picture(articles["reference"], articles["engine"]):
+                    print("lualatex-format: article page size or ink differs", file=sys.stderr)
+                    failed = True
                 else:
-                    print(f"lualatex-format: both dumped and restored LaTeX2e <{releases['engine']}>, answer 42")
+                    print(f"lualatex-format: restored LaTeX2e <{releases['engine']}>, matched one article page")
     return int(failed)
 
 

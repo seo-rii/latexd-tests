@@ -331,13 +331,78 @@ class LuaTeXChecks(unittest.TestCase):
                 patch.object(sys, "argv", argv),
                 patch.object(checks, "CASES", ()),
                 patch.object(checks, "call", call),
+                patch.object(checks, "lualatex_article", return_value=INK) as article,
                 redirect_stdout(io.StringIO()), redirect_stderr(errors),
             ):
                 self.assertEqual(checks.main(), int(bool(issue)), errors.getvalue())
                 self.assertEqual(jobs, ["reference", "engine"])
                 self.assertEqual(restored, ["reference"] if issue in dump_issues else jobs)
+                self.assertEqual(article.call_count, 2 if issue in ("", "wrong_kernel") else 1)
                 if issue:
                     self.assertIn("lualatex-format", errors.getvalue())
+
+    def test_lualatex_article_checks_the_rendered_page_and_its_footer(self):
+        argv = ["check", "--texrun", sys.executable, "--luatex", sys.executable,
+                "--luahbtex", sys.executable, "--lualatex-format"]
+        for issue in ("", "exit", "history", "error", "marker", "missing", "empty", "blank", "extra",
+                      "body", "footer", "size", "ink"):
+            jobs = {}
+
+            def boot(init, restore, directory, timeout, *, engine):
+                directory.mkdir()
+                jobs[directory] = restore
+                return "2023-11-01"
+
+            def call(command, directory, timeout):
+                self.assertEqual(command, [*jobs.pop(directory), "article.tex"])
+                source = (directory / "article.tex").read_text(encoding="ascii")
+                self.assertIn(r"\documentclass{article}", source)
+                self.assertIn(r"Answer \directlua{tex.sprint(6*7)}.", source)
+                log = "Font Warning: using OT1\nLUA-CHECK[article 42]\n"
+                if issue == "error":
+                    log += "! Lua error\n"
+                if issue == "marker":
+                    log = log.replace("42", "41")
+                (directory / "article.log").write_text(log, encoding="ascii")
+                if issue != "missing":
+                    (directory / "article.pdf").write_bytes(b"" if issue == "empty" else b"page")
+                return int(issue == "exit"), 0, b"history 1\n" if issue == "history" else b"history 0\n"
+
+            def pictures(pdf, prefix):
+                self.assertEqual(pdf.name, "article.pdf")
+                if issue == "blank":
+                    return [BLANK]
+                if issue == "extra":
+                    return [INK, INK]
+                if pdf.parent.name == "engine":
+                    if issue == "size":
+                        return [GrayscaleRaster(2, 2, INK.pixels)]
+                    if issue == "ink":
+                        return [SHIFTED]
+                return [INK]
+
+            text = b"Hello, LuaLaTeX! Answer 42.\n\n1\n\f"
+            if issue == "body":
+                text = text.replace(b"42", b"41")
+            if issue == "footer":
+                text = text.replace(b"1", b"")
+            errors = io.StringIO()
+            with (
+                self.subTest(issue=issue),
+                patch.object(sys, "argv", argv),
+                patch.object(checks, "CASES", ()),
+                patch.object(checks, "lualatex_format", boot),
+                patch.object(checks, "call", call),
+                patch.object(checks, "pictures", pictures),
+                patch.object(checks, "decode", return_value=text),
+                redirect_stdout(io.StringIO()), redirect_stderr(errors),
+            ):
+                self.assertEqual(checks.main(), int(bool(issue)), errors.getvalue())
+                self.assertFalse(jobs)
+                if issue in ("size", "ink"):
+                    self.assertIn("article page size or ink differs", errors.getvalue())
+                elif issue:
+                    self.assertIn("lualatex-format (engine)", errors.getvalue())
 
     def test_latex_base_module_uses_installed_format_and_checks_attribute_and_slot(self):
         argv = ["check", "--ltluatex", "--texrun", sys.executable, "--luatex", sys.executable]
