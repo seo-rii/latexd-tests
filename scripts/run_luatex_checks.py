@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare LuaTeX and texrun on INITEX jobs, local Lua modules and plain TeX formats."""
+"""Compare LuaTeX and texrun on INITEX jobs, local Lua modules and TeX formats."""
 from __future__ import annotations
 
 import argparse
@@ -361,7 +361,7 @@ EXPL3 = Case(
 )
 
 
-def run_tex(command: list[str], directory: Path, filename: str, timeout: int) -> None:
+def run_tex(command: list[str], directory: Path, filename: str, timeout: int) -> bytes:
     status, _, output = call([*command, filename], directory, timeout)
     transcript = (directory / filename).with_suffix(".log")
     if status is None:
@@ -373,6 +373,34 @@ def run_tex(command: list[str], directory: Path, filename: str, timeout: int) ->
         error = re.search(rb"^! ", output, re.MULTILINE)
         excerpt = output[error.start():error.start() + 512] if error else output[-512:]
         raise RuntimeError(f"exit {status} in {filename}: {excerpt.decode(errors='replace').strip()}")
+    return output
+
+
+def dump_format(command: list[str], directory: Path, filename: str, timeout: int) -> tuple[Path, bytes]:
+    output = run_tex(command, directory, filename, timeout)
+    fmt = (directory / filename).with_suffix(".fmt")
+    if not fmt.is_file() or not fmt.stat().st_size:
+        raise RuntimeError(f"missing or empty {fmt.name}")
+    return fmt, output
+
+
+def lualatex_format(command: list[str], directory: Path, timeout: int, *, engine: bool) -> str:
+    """Build the installed LaTeX kernel and return its release identifier."""
+    directory.mkdir()
+    fmt, output = dump_format(command, directory, "lualatex.ini", timeout)
+    if engine and re.findall(rb"\bhistory (\d+)\s*$", output, re.MULTILINE) != [b"0"]:
+        raise RuntimeError("expected a spotless texrun dump (history 0)")
+    log = fmt.with_suffix(".log").read_text(encoding="utf-8", errors="replace")
+    if re.search(r"^! ", log, re.MULTILINE):
+        raise RuntimeError("TeX error during format generation")
+    kernel = re.search(r"^LaTeX2e <(\d{4}-\d\d-\d\d)>", log, re.MULTILINE)
+    if not kernel or "L3 programming layer" not in log:
+        raise RuntimeError("missing LaTeX kernel or L3 programming layer")
+    if "Beginning to dump on file lualatex.fmt" not in log:
+        raise RuntimeError("missing lualatex.fmt dump message")
+    if "no pages of output" not in log.lower() or any(directory.glob("*.pdf")) or any(directory.glob("*.dvi")):
+        raise RuntimeError("expected a format dump without pages")
+    return kernel[1]
 
 
 def typeset(
@@ -388,10 +416,7 @@ def typeset(
         source = PRIMITIVES + source
         command = init
     else:
-        run_tex(init, directory, case.format_input, timeout)
-        fmt = (directory / case.format_input).with_suffix(".fmt")
-        if not fmt.is_file() or not fmt.stat().st_size:
-            raise RuntimeError(f"missing or empty {fmt.name}")
+        fmt, _ = dump_format(init, directory, case.format_input, timeout)
         command = restore(fmt.name)
     (directory / "check.tex").write_text(source, encoding="utf-8")
     run_tex(command, directory, "check.tex", timeout)
@@ -452,16 +477,21 @@ def main() -> int:
     parser.add_argument("--dvi", action="store_true", help="also compare a standard DVI file byte for byte")
     parser.add_argument("--plain", action="store_true", help="also dump and reload installed plain.tex")
     parser.add_argument("--luatex-format", action="store_true", help="also build and restore the installed luatex.ini")
+    parser.add_argument("--lualatex-format", action="store_true", help="also dump the installed lualatex.ini")
+    parser.add_argument("--luahbtex", default="luahbtex", help="reference executable for --lualatex-format")
     parser.add_argument("--ltluatex", action="store_true", help="load the LaTeX base module over luatex.ini")
     parser.add_argument("--expl3", action="store_true", help="run an installed expl3 Lua command on plain TeX")
     parser.add_argument("--bare", action="store_true", help="let INITEX inputs enable their own extension commands")
     parser.add_argument("--modules", action="store_true", help="also load and reuse local Lua modules")
     parser.add_argument("--scanners", action="store_true", help="also scan TeX arguments from a Lua function")
-    parser.add_argument("--timeout", type=int, default=30, help="seconds per engine invocation")
+    parser.add_argument("--timeout", type=int, help="seconds per invocation (default 30, 600 for lualatex.ini)")
     args = parser.parse_args()
     reference = shutil.which(args.luatex)
-    if not reference or not args.texrun.is_file() or args.timeout <= 0:
+    if not reference or not args.texrun.is_file() or (args.timeout is not None and args.timeout <= 0):
         parser.error("supply an installed luatex, an existing texrun binary and a positive timeout")
+    luahbtex = shutil.which(args.luahbtex) if args.lualatex_format else None
+    if args.lualatex_format and not luahbtex:
+        parser.error("--lualatex-format requires an installed luahbtex")
     luatex = [
         str(Path(reference).resolve()), "-progname=luatex", "-no-shell-escape",
         "-interaction=nonstopmode", "-halt-on-error",
@@ -493,7 +523,7 @@ def main() -> int:
             results = {}
             for side, (init, restore) in commands.items():
                 try:
-                    results[side] = typeset(case, init, restore, Path(tmp) / side, args.timeout)
+                    results[side] = typeset(case, init, restore, Path(tmp) / side, args.timeout or 30)
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
                     print(f"{case.name} ({side}): {error}", file=sys.stderr)
                     failed = True
@@ -511,7 +541,7 @@ def main() -> int:
             documents = {}
             for side, (init, _) in commands.items():
                 try:
-                    documents[side] = dvi_output(init, Path(tmp) / side, args.timeout)
+                    documents[side] = dvi_output(init, Path(tmp) / side, args.timeout or 30)
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
                     print(f"dvi ({side}): {error}", file=sys.stderr)
                     failed = True
@@ -521,6 +551,28 @@ def main() -> int:
                     failed = True
                 else:
                     print(f"dvi: matched {len(documents['engine'])} bytes")
+    if luahbtex:
+        builders = {
+            "reference": [str(Path(luahbtex).resolve()), "--ini", "--progname=lualatex",
+                          "--no-shell-escape", "--interaction=nonstopmode", "--halt-on-error"],
+            "engine": [texrun, "--ini", "--program", "luatex", "--lua-bare", "--epoch", EPOCH, "--"],
+        }
+        with tempfile.TemporaryDirectory(prefix="lualatex-") as tmp:
+            releases = {}
+            for side, command in builders.items():
+                try:
+                    releases[side] = lualatex_format(
+                        command, Path(tmp) / side, args.timeout or 600, engine=side == "engine",
+                    )
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                    print(f"lualatex-format ({side}): {error}", file=sys.stderr)
+                    failed = True
+            if len(releases) == 2:
+                if releases["reference"] != releases["engine"]:
+                    print(f"lualatex-format: kernel releases differ {releases}", file=sys.stderr)
+                    failed = True
+                else:
+                    print(f"lualatex-format: both dumped LaTeX2e <{releases['engine']}>")
     return int(failed)
 
 

@@ -256,6 +256,59 @@ class LuaTeXChecks(unittest.TestCase):
                 if problem == "partial":
                     self.assertIn("! Lua error", stderr.getvalue())
 
+    def test_lualatex_format_dumps_the_same_kernel_in_isolated_directories(self):
+        argv = ["check", "--texrun", sys.executable, "--luatex", sys.executable,
+                "--luahbtex", sys.executable, "--lualatex-format"]
+        for issue in ("", "missing", "empty", "timeout", "error", "history", "wrong_kernel",
+                      "no_l3", "no_dump", "pages", "pdf", "dvi"):
+            jobs = []
+
+            def call(command, directory, timeout):
+                jobs.append(directory.name)
+                self.assertFalse(list(directory.iterdir()))
+                self.assertEqual(timeout, 600)
+                self.assertEqual(command[-1], "lualatex.ini")
+                if directory.name == "reference":
+                    self.assertEqual(command[1:-1], ["--ini", "--progname=lualatex", "--no-shell-escape",
+                                                     "--interaction=nonstopmode", "--halt-on-error"])
+                    problem = ""
+                else:
+                    self.assertEqual(command[1:-1], ["--ini", "--program", "luatex", "--lua-bare",
+                                                     "--epoch", checks.EPOCH, "--"])
+                    problem = issue
+                if problem == "timeout":
+                    return None, timeout, b""
+                if problem != "missing":
+                    (directory / "lualatex.fmt").write_bytes(b"" if problem == "empty" else b"format")
+                log = "LaTeX2e <2023-11-01>\nL3 programming layer\nBeginning to dump on file lualatex.fmt\n"
+                if problem == "wrong_kernel":
+                    log = log.replace("2023", "2024")
+                if problem == "error":
+                    log += "! Lua error\n"
+                if problem == "no_l3":
+                    log = log.replace("L3 programming layer", "")
+                if problem == "no_dump":
+                    log = log.replace("lualatex.fmt", "luatex.fmt")
+                if problem != "pages":
+                    log += "No pages of output." if directory.name == "engine" else "warning: no pages of output."
+                (directory / "lualatex.log").write_text(log, encoding="ascii")
+                if problem in ("pdf", "dvi"):
+                    (directory / f"lualatex.{problem}").write_bytes(b"page")
+                return 0, 0, b"history 1\n" if problem == "history" else b"history 0\n"
+
+            errors = io.StringIO()
+            with (
+                self.subTest(issue=issue),
+                patch.object(sys, "argv", argv),
+                patch.object(checks, "CASES", ()),
+                patch.object(checks, "call", call),
+                redirect_stdout(io.StringIO()), redirect_stderr(errors),
+            ):
+                self.assertEqual(checks.main(), int(bool(issue)), errors.getvalue())
+                self.assertEqual(jobs, ["reference", "engine"])
+                if issue:
+                    self.assertIn("lualatex-format", errors.getvalue())
+
     def test_latex_base_module_uses_installed_format_and_checks_attribute_and_slot(self):
         argv = ["check", "--ltluatex", "--texrun", sys.executable, "--luatex", sys.executable]
         for issue in ("", "wrong_type", "missing_slot"):
