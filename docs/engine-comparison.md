@@ -76,7 +76,36 @@ Findings do not fail a holdout run. A harness failure stops it without a partial
 report. Follow the [handling rules](./holdout.md#handling-rule) and investigate
 differences with development papers or small fixtures.
 
-## Results of December 2026
+## Milestone with complete page sets and independent rendering
+
+TeX Live 2023, 50 dpi, three passes and three edits with seed 11. Both runs used
+the same versions of latexd (`80458255e7b6ec796d8d5ba762bf05df4dcf52b7`) and
+latexd-tests (`b787c10c8c3cb8ce135ac8b7b227a54c8bd10918`).
+
+| Measurement | Development | Holdout |
+| --- | ---: | ---: |
+| Papers | 100 | 30 |
+| Equal page sets | 88 | 24 |
+| No PDF on either side | 10 | 6 |
+| Only the reference failed | 2 | 0 |
+| Only the engine failed, page differences or timeouts | 0 | 0 |
+| Different / compared pages | 0 / 2881 | 0 / 438 |
+| Shared path errors | 16 | 0 |
+| Reference stream errors | 2 | 0 |
+| Pages also checked with MuPDF | 92 | 0 |
+| Matching transcripts | 80 | 29 |
+| Matching written file sets | 89 | 27 |
+| Papers with edits | 93 | 29 |
+| Edits agreeing with clean runs | 279 / 279 | 87 / 87 |
+| No editable text | 7 | 1 |
+| Incomplete or timed-out edit trials | 0 | 0 |
+
+The page result uses the ink-distance test above. Transcript and file counts
+include runs without a PDF. The earlier table used an older harness, a different
+installation and earlier binaries. The totals alone cannot attribute differences
+to any one change.
+
+## Earlier results of December 2026
 
 These measurements predate the completeness checks above. They used three
 passes, 50 dpi, three edits per paper with seed 11, TeX Live 2023 of Ubuntu
