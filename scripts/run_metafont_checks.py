@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Compare the browser METAFONT interpreter against installed mf on synthetic programs."""
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from run_pk_checks import RESOLUTIONS, run
+
+DRIVER = Path("web/apps/viewer/scripts/metafont-check.mts")
+
+# The first two drawings use device coordinates. The frame and loop use
+# physical units, so their raster changes with resolution while metrics stay put.
+PROGRAMS = {
+    "block": (1, """mode_setup;
+font_size 10pt#;
+beginchar("A",8pt#,7pt#,2pt#);
+  fill (1,-2)--(6,-2)--(6,4)--(1,4)--cycle;
+endchar;
+end
+"""),
+    "mixed": (4, """mode_setup;
+font_size 10pt#;
+beginchar("G",8pt#,7pt#,2pt#);
+  fill (-1,-2)--(6,-2)--(6,4)--(-1,4)--cycle;
+  unfill (0,0)--(5,0)--(5,3)--(0,3)--cycle;
+endchar;
+beginchar("A",6pt#,5pt#,1pt#);
+  pickup pencircle scaled 2;
+  draw (0,0)--(5,0);
+endchar;
+beginchar("Z",0pt#,0pt#,0pt#); endchar;
+beginchar("C",3.5pt#,2pt#,0pt#);
+  italcorr 1.5pt#;
+  fill (0,0)--(3,0)--(3,3)--cycle;
+endchar;
+end
+"""),
+    "frame": (1, """mode_setup;
+font_size 10pt#;
+u#:=1pt#; v#:=.5pt#;
+define_pixels(u);
+define_whole_pixels(v);
+beginchar("A",6u#,4u#,2u#);
+  z1=(0,-d); z2=(w,-d); x3=w; y3=h; z4=(0,h);
+  fill z1--z2--z3--z4--cycle;
+  unfill (v,0)--(w-v,0)--(w-v,h-v)--(v,h-v)--cycle;
+  italcorr .25pt#;
+endchar;
+end
+"""),
+    "loop": (4, """mode_setup;
+font_size 9.25pt#;
+for c=68 downto 65:
+  beginchar(c,(c-62)*1.25pt#,1.2pt#,0);
+    for i=0 step 2 until 4:
+      fill (i,0)--(i+1,0)--(i+1,h)--(i,h)--cycle;
+    endfor
+    fill (0,0)--(w,0)--(w,1)--(0,1)--cycle;
+  endchar;
+endfor
+end
+"""),
+    "pen": (16, """mode_setup;
+font_size 10pt#;
+for i=1 upto 8:
+  beginchar(i,8pt#,7pt#,2pt#);
+    pickup pencircle scaled i;
+    drawdot (0,0);
+  endchar;
+endfor
+for i=1 upto 4:
+  beginchar(i+10,8pt#,7pt#,2pt#);
+    pickup pencircle scaled i;
+    draw (1,3)--(1,-2);
+  endchar;
+  beginchar(i+20,8pt#,7pt#,2pt#);
+    pickup pencircle scaled i;
+    draw (-2,1)--(3,1);
+  endchar;
+endfor
+end
+"""),
+    "slopes": (128, """mode_setup;
+font_size 10pt#;
+for a=1 upto 8:
+  for b=1 upto 8:
+    beginchar((a-1)*8+b,8pt#,7pt#,2pt#);
+      fill (0,0)--(a,0)--(a,b)--cycle;
+    endchar;
+    beginchar(64+(a-1)*8+b,8pt#,7pt#,2pt#);
+      fill (0,0)--(a,0)--(0,b)--cycle;
+    endchar;
+  endfor
+endfor
+end
+"""),
+}
+
+
+def check(driver: Path, pkcheck: Path, root: Path, name: str, dpi: int, timeout: int) -> None:
+    expected, source = PROGRAMS[name]
+    (root / "probe.mf").write_text(source, encoding="ascii")
+    # Run the browser code before mf creates a TFM or GF.
+    run(["node", "--experimental-strip-types", str(driver), "probe.mf", str(dpi), "browser"],
+        root, timeout)
+    run(["mf", "-interaction=nonstopmode", "-halt-on-error",
+         rf"\mode:=ljfour; mag:={dpi}/600; nonstopmode; input probe.mf"], root, timeout)
+    reference = (root / "probe.tfm").read_bytes()
+    generated = (root / "browser.tfm").read_bytes()
+    if not reference or generated != reference:
+        offset = next((i for i, (a, b) in enumerate(zip(reference, generated)) if a != b),
+                      min(len(reference), len(generated)))
+        raise RuntimeError(f"TFM mismatch at byte {offset} (mf {len(reference)}, browser {len(generated)})")
+    gf, pk = f"probe.{dpi}gf", f"browser.{dpi}pk"
+    for file in (gf, pk):
+        if not (root / file).stat().st_size:
+            raise RuntimeError(f"empty {file}")
+    count = run([str(pkcheck), gf, pk], root, timeout)
+    if count != str(expected):
+        raise RuntimeError(f"expected {expected} matching glyphs, got {count!r}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--latexd", type=Path, required=True, help="path to a latexd checkout")
+    parser.add_argument("--pkcheck", type=Path, required=True, help="the tex-engine-wasi pkcheck example")
+    parser.add_argument("--timeout", type=int, default=30, help="seconds per command")
+    parser.add_argument("--slopes", action="store_true", help="also compare 128 small integer triangles per dpi")
+    args = parser.parse_args()
+    driver = (args.latexd / DRIVER).resolve()
+    if not driver.is_file() or not args.pkcheck.is_file() or args.timeout <= 0:
+        parser.error("supply a latexd checkout, a pkcheck executable and a positive timeout")
+    passed = glyphs = 0
+    jobs = [name for name in PROGRAMS if args.slopes or name != "slopes"]
+    total = len(jobs) * len(RESOLUTIONS)
+    for name in jobs:
+        expected, _ = PROGRAMS[name]
+        for dpi in RESOLUTIONS:
+            try:
+                with tempfile.TemporaryDirectory(prefix="browser-mf-") as temp:
+                    check(driver, args.pkcheck.resolve(), Path(temp), name, dpi, args.timeout)
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                print(f"{name} at {dpi} dpi: {error}", file=sys.stderr)
+            else:
+                passed += 1
+                glyphs += expected
+    print(f"{passed}/{total} fonts matched TFM bytes and decoded PK, {glyphs} glyphs")
+    return int(passed != total)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
