@@ -97,7 +97,7 @@ class BrowserAggregateTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.merge()
 
-    def run_command(self, shards, prior=None):
+    def run_command(self, shards, prior=None, retry=None):
         output, errors, code = io.StringIO(), io.StringIO(), 0
         with tempfile.TemporaryDirectory() as directory:
             paths = []
@@ -110,6 +110,10 @@ class BrowserAggregateTests(unittest.TestCase):
                 source = Path(directory, "prior.json")
                 source.write_text(json.dumps(prior), encoding="utf-8")
                 argv.extend(["--prior-run", str(source)])
+            if retry is not None:
+                path = Path(directory, "retry.json")
+                path.write_text(json.dumps(retry), encoding="utf-8")
+                argv.extend(["--retry-run", str(path)])
             with patch.object(sys, "argv", argv), redirect_stdout(output), redirect_stderr(errors):
                 try:
                     aggregate_browser.main()
@@ -143,6 +147,41 @@ class BrowserAggregateTests(unittest.TestCase):
         self.assertEqual((code, report["summary"]["passed"]), (1, 98))
         retry = report["summary"]["prior_failures"]
         self.assertEqual((retry["passed"], retry["edit_to_visible"]["completed"]), (28, 56))
+
+    def standalone(self):
+        rows = [dict(row, elapsed_ms=123) for row in self.rows[:29]]
+        for row in rows:
+            del row["samples"]
+        return {**self.common, "visible_edits": 0, "selected": 29, "cases": rows[::-1]}
+
+    def test_retry_checks_pins_and_measurements_independent_of_times_and_order(self):
+        retry = self.standalone()
+        prior = self.earlier_import()
+        code, report, output, _ = self.run_command(self.shards, prior, retry)
+        self.assertEqual(code, 0)
+        self.assertEqual(report["summary"]["prior_failures"]["standalone_matches"], 29)
+        self.assertIn("29 initial results agree", output)
+        for change in (
+            {"viewer_sha256": "f" * 64}, {"visible_edits": 1}, {"selected": 28},
+            {"verify_page_geometry": False}, {"cases": retry["cases"][:-1]},
+            {"cases": [*retry["cases"][1:], retry["cases"][1]]},
+            {"cases": [*retry["cases"][1:], self.rows[29]]},
+        ):
+            with self.subTest(change=list(change)), patch.dict(retry, change):
+                self.assertEqual(self.run_command(self.shards, prior, retry)[:2], (2, None))
+        self.assertEqual(self.run_command(self.shards, None, retry)[:2], (2, None))
+
+    def test_retry_cannot_hide_failed_imports_or_changed_rendering(self):
+        retry = self.standalone()
+        prior = self.earlier_import()
+        for change in (
+            {"ok": False, "stage": "compile", "category": "other"},
+            {"diagnostics": 999}, {"painted_pages": 1}, {"pdf_bytes": 989898},
+            {"page_geometry": {"pages": 2, "max_error_pt": 0.00001}},
+            {"automatic": False, "manual": True}, {"page_errors": 1}, {"version": "v999"},
+        ):
+            with self.subTest(change=change), patch.dict(retry["cases"][0], change):
+                self.assertEqual(self.run_command(self.shards, prior, retry)[:2], (2, None))
 
     def test_prior_failure_summary_requires_complete_matching_pins(self):
         prior = self.earlier_import()

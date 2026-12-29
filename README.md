@@ -204,6 +204,27 @@ still determines the exit code. An earlier import-only run can identify
 the projects for an edit trial. Timing comparisons using `--baseline`
 still require the same edit count.
 
+To check reproducibility, run the import-only retry independently
+on the same viewer as the current shards. For a previous import-only
+report and current shards measured with page geometry enabled, run
+
+```bash
+python3 scripts/run_browser_suite.py --tier full --strict --require-automatic \
+  --verify-page-geometry --case-timeout 300 --baseline artifacts/previous.json \
+  --failed-only --output artifacts/retry.json
+python3 scripts/aggregate_browser.py --tier full --require-automatic \
+  --prior-run artifacts/previous.json --retry-run artifacts/retry.json \
+  --output artifacts/recheck.json artifacts/browser-shard-*.json
+```
+
+`--retry-run` requires exactly the failed versions in the selected tier,
+a successful independent import of each and the same manifest, build,
+browser, viewport and geometry setting. Initial entry selection, page
+counts, painted samples, PDF lengths, diagnostics, page errors and page
+sizes must agree. The aggregator ignores timings, records the count in
+`summary.prior_failures.standalone_matches` and exits with an error on
+missing or inconsistent evidence.
+
 ### Compare every browser page size
 
 With Poppler's `pdfinfo` on the path, run the following after fetching
