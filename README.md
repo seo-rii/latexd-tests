@@ -522,6 +522,25 @@ PDFs and color-coded PNG diffs to help diagnose syntax-level regressions. See
 [`docs/component-diff.md`](./docs/component-diff.md) for the artifact layout,
 threshold policy, and fixture contribution rules.
 
+## Browser PK checks
+
+With a sibling latexd checkout and TeX Live's `mf` and `gftopk` on PATH, run
+
+```bash
+cargo build --locked --manifest-path ../latexd/Cargo.toml -p tex-engine-wasi --example pkcheck
+python3 scripts/run_pk_checks.py --pkcheck ../latexd/target/debug/examples/pkcheck
+```
+
+The check creates a temporary four-glyph font at 300, 600, 720 and 1200 dpi.
+The native example supplies only the GF to the browser's file handler and
+requests a PK. It compares each glyph's dimensions, offsets and pixels with
+the installed converter's result. Different PK compression is allowed.
+
+Add `--installed` for 32 more font sizes using locally installed Computer
+Modern, EC and LaTeX fonts. The full comparison expects 36 fonts and 4,058
+glyphs. Missing fonts, incomplete conversions and mismatches fail the run.
+All generated files stay in temporary directories.
+
 ## LuaTeX INITEX checks
 
 Run seven small synthetic jobs locally with installed LuaTeX, Computer Modern
