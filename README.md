@@ -534,6 +534,8 @@ cargo build --locked --manifest-path ../latexd/Cargo.toml -p tex-engine --featur
 python3 scripts/run_luatex_checks.py --texrun ../latexd/target/debug/examples/texrun
 ```
 
+Add `--dvi` to compare a one-page DVI file byte for byte, including its
+engine label and the date set by the test environment.
 Pass `--luatex /path/to/luatex` to select a reference installation and
 `--timeout 60` to override the 30-second limit per engine invocation. If texrun
 cannot discover the installation, set `TEXMFROOTS` to its TeX tree paths.

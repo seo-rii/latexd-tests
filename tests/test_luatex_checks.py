@@ -170,3 +170,26 @@ class LuaTeXChecks(unittest.TestCase):
                 text=b"Counter 27\n\f", reference=(INK,), engine=(INK,),
             )
             self.assertEqual(result, status, error)
+
+    def test_dvi_format_and_bytes_are_checked(self):
+        banner = b" LuaTeX output 2001.09.09:0146"
+        prefix = b"\xf7\x02" + bytes(12) + bytes([len(banner)]) + banner
+        page = bytes([139]) + bytes(44) + b"\x8c"
+        post = bytes([248]) + bytes(26) + b"\x00\x01"
+        good = prefix + page + post + b"\xf9" + (len(prefix) + len(page)).to_bytes(4, "big") + b"\x02" + b"\xdf" * 4
+
+        for other, status in [(good, 0), (b"", 1), (b"\xf7\x07" + good[2:], 1),
+                              (good.replace(b"2001", b"2002"), 1), (good[:-5], 1)]:
+            def call(command, directory, timeout):
+                data = good if directory.name == "reference" else other
+                (directory / "dvi.dvi").write_bytes(data)
+                return 0, 0, b""
+
+            with (
+                self.subTest(other=other),
+                patch.object(sys, "argv", ["check", "--texrun", sys.executable, "--luatex", sys.executable, "--dvi"]),
+                patch.object(checks, "CASES", ()),
+                patch.object(checks, "call", call),
+                redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(checks.main(), status)

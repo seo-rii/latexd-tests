@@ -237,10 +237,35 @@ def typeset(
     return pages
 
 
+DVI_SOURCE = PRIMITIVES + r"""\outputmode=0
+\font\rm=cmr10 \rm
+\shipout\hbox{Hello \directlua{tex.sprint(42)}}
+\end
+"""
+
+
+def dvi_output(command: list[str], directory: Path, timeout: int) -> bytes:
+    directory.mkdir()
+    run_tex(command, directory, "dvi", DVI_SOURCE, timeout)
+    data = (directory / "dvi.dvi").read_bytes()
+    # Require a standard DVI preamble, LuaTeX banner, one page and a postamble.
+    if (not data.startswith(b"\xf7\x02") or not data[15:].startswith(b" LuaTeX output ")
+            or len(data) < 16 + data[14] or data[15 + data[14]] != 139
+            or not data.endswith(b"\xdf" * 4) or not data.rstrip(b"\xdf").endswith(b"\x02")):
+        raise RuntimeError("expected a LuaTeX DVI file")
+    trailer = data.rstrip(b"\xdf")
+    post = int.from_bytes(trailer[-5:-1], "big")
+    if (trailer[-6] != 249 or post < 15 + data[14] + 46 or post + 29 > len(trailer) - 6
+            or data[post] != 248 or data[post + 27:post + 29] != b"\x00\x01"):
+        raise RuntimeError("expected one DVI page")
+    return data
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--texrun", required=True, type=Path, help="texrun built with the luatex feature")
     parser.add_argument("--luatex", default="luatex", help="reference executable on PATH or by path")
+    parser.add_argument("--dvi", action="store_true", help="also compare a standard DVI file byte for byte")
     parser.add_argument("--plain", action="store_true", help="also dump and reload installed plain.tex")
     parser.add_argument("--timeout", type=int, default=30, help="seconds per engine invocation")
     args = parser.parse_args()
@@ -278,6 +303,21 @@ def main() -> int:
                     break
             else:
                 print(f"{case.name}: matched {len(case.lines)} page(s), writes and log markers")
+    if args.dvi:
+        with tempfile.TemporaryDirectory(prefix="luatex-dvi-") as tmp:
+            documents = {}
+            for side, (init, _) in commands.items():
+                try:
+                    documents[side] = dvi_output(init, Path(tmp) / side, args.timeout)
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                    print(f"dvi ({side}): {error}", file=sys.stderr)
+                    failed = True
+            if len(documents) == 2:
+                if documents["reference"] != documents["engine"]:
+                    print("dvi: bytes differ", file=sys.stderr)
+                    failed = True
+                else:
+                    print(f"dvi: matched {len(documents['engine'])} bytes")
     return int(failed)
 
 
