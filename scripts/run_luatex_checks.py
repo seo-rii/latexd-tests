@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare self-contained INITEX jobs with installed LuaTeX and texrun."""
+"""Compare INITEX jobs and an optional plain TeX format round trip with LuaTeX and texrun."""
 from __future__ import annotations
 
 import argparse
@@ -17,12 +17,13 @@ from run_engine_comparison import DARK, EPOCH, call, decode, pictures, same_pict
 
 # Bare LuaTeX needs its extended primitives enabled. Use the same source on
 # engines where they are already available.
-PREAMBLE = r"""\catcode123=1
+PRIMITIVES = r"""\catcode123=1
 \catcode125=2
 \ifx\outputmode\undefined
   \directlua{tex.enableprimitives('',tex.extraprimitives())}
 \fi
-\outputmode=1
+"""
+PDF_SETUP = r"""\outputmode=1
 \pagewidth=240bp \pageheight=180bp
 \font\rm=cmr10 at 18pt \rm
 \immediate\openout1=result.txt
@@ -35,6 +36,7 @@ class Case:
     body: str
     lines: tuple[str, ...]
     markers: tuple[str, ...]
+    dump_source: str | None = None
 
 
 CASES = (
@@ -165,25 +167,57 @@ CASES = (
 )
 
 
-def typeset(case: Case, command: list[str], directory: Path, timeout: int) -> list[GrayscaleRaster]:
-    directory.mkdir()
-    source = PREAMBLE + case.body + "\\immediate\\closeout1\n\\end\n"
-    (directory / "check.tex").write_text(source, encoding="utf-8")
-    status, _, output = call([*command, "check.tex"], directory, timeout)
-    transcript = directory / "check.log"
+PLAIN = Case(
+    "plain",
+    r"""\storednumber=\directlua{
+  texio.write_nl("LUA-CHECK[global "..tostring(dumpvalue).."]")
+  tex.sprint(tostring(4*\the\storednumber))
+}\relax
+\immediate\write1{\storedlabel}
+\shipout\hbox{\storedlabel}
+""",
+    ("Restored 36",), ("global nil",),
+    dump_source=PRIMITIVES + r"""\input plain
+\newcount\storednumber
+\storednumber=\directlua{dumpvalue=9 tex.sprint(tostring(dumpvalue))}\relax
+\def\storedlabel{Restored \the\storednumber}
+\dump
+""",
+)
+
+
+def run_tex(command: list[str], directory: Path, job: str, source: str, timeout: int) -> None:
+    (directory / f"{job}.tex").write_text(source, encoding="utf-8")
+    status, _, output = call([*command, f"{job}.tex"], directory, timeout)
+    transcript = directory / f"{job}.log"
     if status is None:
-        raise RuntimeError(f"typesetting timed out after {timeout}s")
+        raise RuntimeError(f"{job}.tex timed out after {timeout}s")
     if status != 0:
         if transcript.is_file():
             # texrun writes TeX diagnostics to the log, not to the terminal.
             output += b"\n" + transcript.read_bytes()
-        raise RuntimeError(f"exit {status}: {output[-512:].decode(errors='replace').strip()}")
+        raise RuntimeError(f"exit {status} in {job}.tex: {output[-512:].decode(errors='replace').strip()}")
+
+
+def typeset(
+    case: Case, init: list[str], restore: list[str], directory: Path, timeout: int,
+) -> list[GrayscaleRaster]:
+    directory.mkdir()
+    source = PDF_SETUP + case.body + "\\immediate\\closeout1\n\\end\n"
+    if case.dump_source is None:
+        run_tex(init, directory, "check", PRIMITIVES + source, timeout)
+    else:
+        run_tex(init, directory, "plaincheck", case.dump_source, timeout)
+        fmt = directory / "plaincheck.fmt"
+        if not fmt.is_file() or not fmt.stat().st_size:
+            raise RuntimeError("missing or empty plaincheck.fmt")
+        run_tex(restore, directory, "check", source, timeout)
 
     # Identical missing files, empty pages or incorrect numbers must not pass.
     lines = (directory / "result.txt").read_text(encoding="ascii").splitlines()
     if tuple(lines) != case.lines:
         raise RuntimeError(f"expected writes {case.lines}, got {lines}")
-    log = transcript.read_text(encoding="utf-8", errors="replace")
+    log = (directory / "check.log").read_text(encoding="utf-8", errors="replace")
     markers = re.findall(r"^LUA-CHECK\[(.*?)\]", log, re.MULTILINE)
     if tuple(markers) != case.markers:
         raise RuntimeError(f"expected log markers {case.markers}, got {markers}")
@@ -207,25 +241,31 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--texrun", required=True, type=Path, help="texrun built with the luatex feature")
     parser.add_argument("--luatex", default="luatex", help="reference executable on PATH or by path")
-    parser.add_argument("--timeout", type=int, default=30, help="seconds per typesetting run")
+    parser.add_argument("--plain", action="store_true", help="also dump and reload installed plain.tex")
+    parser.add_argument("--timeout", type=int, default=30, help="seconds per engine invocation")
     args = parser.parse_args()
     reference = shutil.which(args.luatex)
     if not reference or not args.texrun.is_file() or args.timeout <= 0:
         parser.error("supply an installed luatex, an existing texrun binary and a positive timeout")
+    luatex = [
+        str(Path(reference).resolve()), "-no-shell-escape", "-interaction=nonstopmode", "-halt-on-error",
+    ]
+    texrun = str(args.texrun.resolve())
     commands = {
-        "reference": [
-            str(Path(reference).resolve()), "-ini", "-no-shell-escape", "-interaction=nonstopmode",
-            "-halt-on-error",
-        ],
-        "engine": [str(args.texrun.resolve()), "--program", "luatex", "--ini", "--epoch", EPOCH],
+        "reference": ([*luatex, "-ini"], [*luatex, "-fmt=./plaincheck.fmt"]),
+        "engine": (
+            [texrun, "--program", "luatex", "--ini", "--epoch", EPOCH],
+            [texrun, "--fmt", "plaincheck.fmt", "--epoch", EPOCH],
+        ),
     }
     failed = False
-    for case in CASES:
+    cases = (*CASES, PLAIN) if args.plain else CASES
+    for case in cases:
         with tempfile.TemporaryDirectory(prefix="luatex-") as tmp:
             results = {}
-            for side, command in commands.items():
+            for side, (init, restore) in commands.items():
                 try:
-                    results[side] = typeset(case, command, Path(tmp) / side, args.timeout)
+                    results[side] = typeset(case, init, restore, Path(tmp) / side, args.timeout)
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
                     print(f"{case.name} ({side}): {error}", file=sys.stderr)
                     failed = True

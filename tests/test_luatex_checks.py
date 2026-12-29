@@ -52,6 +52,66 @@ class LuaTeXChecks(unittest.TestCase):
     def test_two_matching_pages(self):
         self.assertEqual(self.compare(), (0, ""))
 
+    def plain(self, *, dump_status=0, fmt=b"format", restore_status=0, marker="global nil"):
+        restored = []
+
+        def call(command, directory, timeout):
+            source = (directory / command[-1]).read_text(encoding="utf-8")
+            side = directory.name
+            path = directory / "plaincheck.fmt"
+            if command[-1] == "plaincheck.tex":
+                self.assertIn(r"\input plain", source)
+                self.assertIn(r"\dump", source)
+                self.assertIn("-ini" if side == "reference" else "--ini", command)
+                if fmt is not None:
+                    path.write_bytes(fmt)
+                return dump_status, 0, b""
+
+            self.assertEqual(command[-1], "check.tex")
+            self.assertNotIn(r"\input plain", source)
+            self.assertNotIn("-ini", command)
+            self.assertNotIn("--ini", command)
+            if side == "reference":
+                self.assertIn("-fmt=./plaincheck.fmt", command)
+            else:
+                self.assertEqual(command[1:3], ["--fmt", "plaincheck.fmt"])
+            self.assertEqual(path.read_bytes(), fmt)
+            restored.append(side)
+            (directory / "result.txt").write_bytes(b"Restored 36\n")
+            (directory / "check.log").write_text(f"LUA-CHECK[{marker}]", encoding="ascii")
+            (directory / "check.pdf").write_bytes(b"page")
+            return restore_status, 0, b""
+
+        argv = ["check", "--plain", "--texrun", sys.executable, "--luatex", sys.executable]
+        stderr = io.StringIO()
+        with (
+            patch.object(sys, "argv", argv),
+            patch.object(checks, "CASES", ()),
+            patch.object(checks, "call", call),
+            patch.object(checks, "pictures", return_value=[INK]),
+            patch.object(checks, "decode", return_value=b"Restored 36\f"),
+            redirect_stdout(io.StringIO()), redirect_stderr(stderr),
+        ):
+            status = checks.main()
+        return status, restored, stderr.getvalue()
+
+    def test_plain_reloads_each_engines_own_format(self):
+        self.assertEqual(self.plain(), (0, ["reference", "engine"], ""))
+
+    def test_plain_rejects_failed_or_missing_dump_before_restore(self):
+        for problem in ({"dump_status": 1}, {"dump_status": None}, {"fmt": None}, {"fmt": b""}):
+            with self.subTest(problem=problem):
+                status, restored, errors = self.plain(**problem)
+                self.assertEqual((status, restored), (1, []))
+                self.assertIn("plaincheck", errors)
+
+    def test_plain_rejects_failed_restore_and_persisted_lua_globals(self):
+        for problem in ({"restore_status": 1}, {"marker": "global 9"}):
+            with self.subTest(problem=problem):
+                status, restored, errors = self.plain(**problem)
+                self.assertEqual((status, restored), (1, ["reference", "engine"]))
+                self.assertIn("(engine)", errors)
+
     def test_callbacks_must_run_in_order_and_finish_the_job(self):
         markers = [
             "start 1", "finish 1 true", "stop 1",

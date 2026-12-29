@@ -535,7 +535,7 @@ python3 scripts/run_luatex_checks.py --texrun ../latexd/target/debug/examples/te
 ```
 
 Pass `--luatex /path/to/luatex` to select a reference installation and
-`--timeout 60` to override the 30-second limit per typesetting run. If texrun
+`--timeout 60` to override the 30-second limit per engine invocation. If texrun
 cannot discover the installation, set `TEXMFROOTS` to its TeX tree paths.
 
 The jobs exercise macro expansion and integer arithmetic, Lua state across
@@ -548,7 +548,12 @@ Each run must exit successfully and produce the expected immediate writes,
 Lua log markers, page count and per-page PDF text.
 The check rejects blank pages and compares page size and ink at 50 DPI with
 the engine suite's one-pixel tolerance. Temporary outputs are discarded.
-These checks cover INITEX primitives only and do not exercise LuaLaTeX formats.
+
+Add `--plain` to run a seventh job with the installed `plain.tex`, its fonts
+and hyphenation patterns. Each engine builds its own format and loads it in a
+fresh process. The check verifies that the TeX macro and count register survive
+the round trip, the Lua global is unset, and both engines render the same
+one-page result. The suite does not require or test a LuaLaTeX format.
 
 ## Renderer benchmark
 
