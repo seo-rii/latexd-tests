@@ -100,6 +100,16 @@ beginchar("D",8pt#,7pt#,2pt#);
 endchar;
 end
 """),
+    "smooth": (2, """mode_setup;
+font_size 10pt#;
+beginchar("A",8pt#,7pt#,2pt#);
+  fill origin..(4,4)..(8,0)--cycle;
+endchar;
+beginchar("B",8pt#,7pt#,2pt#);
+  fill origin..(4,6)..(8,0)--cycle;
+endchar;
+end
+"""),
     "slopes": (128, """mode_setup;
 font_size 10pt#;
 for a=1 upto 8:

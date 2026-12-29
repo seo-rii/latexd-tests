@@ -553,10 +553,11 @@ python3 scripts/run_metafont_checks.py --latexd ../latexd --pkcheck ../latexd/ta
 The harness runs the viewer's TypeScript interpreter before invoking `mf`
 in a new directory for each program and resolution. The TFM files must
 match byte for byte. `pkcheck` compares the decoded PK with the glyphs
-from the reference GF. Six programs cover fills, erasing, pens, loops,
-dimensions and cubic contours with explicit controls. At four resolutions
-they yield 24 fonts and 120 glyphs. `--slopes` adds 128 small triangles
-per resolution for a total of 28 fonts and 632 glyphs. Arbitrary slopes
+from the reference GF. Seven programs cover fills, erasing, pens, loops,
+dimensions, cubic contours with explicit controls and two smooth arches
+with automatic controls and a straight closing edge. At four resolutions
+they yield 28 fonts and 128 glyphs. `--slopes` adds 128 small triangles
+per resolution for a total of 32 fonts and 640 glyphs. Arbitrary slopes
 and curved pen strokes can still differ from METAFONT.
 
 ## LuaTeX INITEX checks
