@@ -11,21 +11,29 @@ python3 scripts/run_engine_comparison.py --latexd ../latexd --tier full --edits 
 ```
 
 This needs a TeX Live installation with `pdflatex`, BibTeX and the packages of the
-papers, a Rust toolchain and Poppler. `--case`, `--shard-index`, `--shard-count` and
-`--jobs` select the work and share it out.
+papers, a Rust toolchain and Poppler. Use `--case`, `--shard-index` and
+`--shard-count` to select development papers. `--jobs` sets the number of workers.
 
 ## What is compared
 
 Both programs typeset a copy of the sources three times without shell escape and
 with the same date. If the sources have no `.bbl` file, BibTeX makes one after the
-first pdfTeX run and both programs use it.
+first pdfTeX run and both programs use it. Each pass starts with the job PDF
+removed from the working copy. Only a nonempty PDF from the last pass counts.
+TeX can still produce a usable PDF after a recoverable error.
 
-- **Pages.** `pdftoppm` draws both PDF files at 50 dpi. A page differs if its size
-  differs or if a dark pixel has no ink within one pixel on the other page.
+- **Pages.** `pdfinfo` must report a positive page count for each PDF. `pdftoppm`
+  draws it at 50 dpi. The harness requires exactly one readable raster for each
+  page from 1 through that count, in numeric order. A failed decoder, diagnostic
+  on standard error, timeout or incomplete raster set stops the comparison.
+  A page differs if its size differs or if a dark pixel has no ink within one
+  pixel on the other page. An unpaired page on either side also counts as a
+  difference. The total uses the larger page count of each pair.
 - **Transcript.** The `.log` files without the banner, the memory statistics, the
   names of font and map files and the object numbers. The report counts papers with
   equal transcripts.
 - **Written files.** `.aux`, `.toc`, `.out`, `.lof` and `.lot`, byte for byte.
+  A file on just one side counts as a difference even when it is empty.
 - **Edits.** With `--edits N`, one session of the engine gets N random edits of the
   text, each followed by one more key. Pages, source positions, transcript and
   written files must equal those of a clean run each time.
@@ -39,22 +47,33 @@ first pdfTeX run and both programs use it.
 | `engine_failed` | A PDF from pdfTeX only |
 | `timeout` | One of the programs took longer than `--case-timeout` for one run |
 
-The command fails for `different`, `engine_failed` and an edit that gives another
-result than a clean run. A random edit can make a document that never ends, in
-pdfTeX as well. The report counts these papers as `not_ended`, and they do not fail.
+The development command requires at least one compared page. It fails for
+`different`, `engine_failed` or `timeout`. With `--edits N` greater than zero,
+at least one edit must be compared and all completed edits must agree with a
+clean run. A process failure, a partial result or extra trials fail the check
+and count as `incomplete`. A random edit can make TeX run forever. Such timeouts
+(`not_ended`) and documents where editrun explicitly found no editable text
+(`no_text`) are reported separately and do not in themselves fail the check.
 
-The report contains counts, times and both commits. Sources, logs and pages stay in
-temporary directories that are deleted.
+The development report includes counts and times per paper. Transcripts and
+auxiliary files are separate measurements. They do not change the page result.
+The harness removes working copies, logs and rasters when the run ends.
 
 ## Holdout
 
-With `--manifest corpus/holdout.json` the report has totals only, and the command
-does not fail. The [handling rules](./holdout.md#handling-rule) apply. Differences
-have to be found with development papers or small fixtures.
+Use `--manifest corpus/holdout.json` only for a release or milestone. Run from
+two clean checkouts or supply the full Git commit IDs for archives. The command
+always uses all 30 papers. It refuses case selection, sharding and smaller sets.
+Only totals, run settings, the manifest digest and the two commits are published.
+The command suppresses individual results, download messages and tool errors.
+Findings do not fail a holdout run. A harness failure stops it without a partial
+report. Follow the [handling rules](./holdout.md#handling-rule) and investigate
+differences with development papers or small fixtures.
 
 ## Results of December 2026
 
-Three passes, 50 dpi, three edits per paper with seed 11, TeX Live 2023 of Ubuntu
+These measurements predate the completeness checks above. They used three
+passes, 50 dpi, three edits per paper with seed 11, TeX Live 2023 of Ubuntu
 24.04. The corpus ran with latexd `3a6cdfd`, the holdout with a later build of the
 same day. The runs shared four cores with other work, so the times are upper limits.
 

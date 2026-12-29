@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Typeset the papers with latexd's TeX-compatible engine and an installed pdfTeX.
 
-The report has counts only. Sources, logs and pages stay in a temporary directory
-that is deleted. See docs/engine-comparison.md.
+Only the development report has per-paper results. Sources, logs and pages stay
+in a temporary directory that is deleted. See docs/engine-comparison.md.
 """
 from __future__ import annotations
 
@@ -19,8 +19,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from draw_holdout import PAPERS as HOLDOUT_SIZE
 from manifest import read_manifest, select_cases, select_shard
-from pdf_diff import GrayscaleRaster, read_pgm
+from pdf_diff import GrayscaleRaster, _raster_paths, read_pgm
 from run_suite import DEFAULT_MANIFEST, ROOT, checkout_revision, manifest_digest
 
 
@@ -67,13 +68,26 @@ def transcript(path: Path) -> str:
     return re.sub(r"id=\d+,", "", text)
 
 
+def decode(command: list[str]) -> bytes:
+    # Poppler can exit successfully after reporting a decoding error and
+    # substituting a blank page. Never copy its diagnostics into the report.
+    done = subprocess.run(
+        command, env={**os.environ, "LC_ALL": "C"}, capture_output=True, timeout=600, check=True,
+    )
+    if done.stderr.strip():
+        raise RuntimeError(f"{command[0]} reported a PDF diagnostic")
+    return done.stdout
+
+
 def pictures(pdf: Path, directory: Path) -> list[GrayscaleRaster]:
     directory.mkdir()
-    subprocess.run(
-        ["pdftoppm", "-r", str(RESOLUTION), "-gray", str(pdf), str(directory / "page")],
-        stderr=subprocess.DEVNULL, timeout=600,
-    )
-    return [read_pgm(path) for path in sorted(directory.glob("page*.pgm"))]
+    info = decode(["pdfinfo", str(pdf)])
+    counts = re.findall(rb"^Pages:[ \t]*([0-9]+)[ \t\r]*$", info, re.MULTILINE)
+    if len(counts) != 1 or int(counts[0]) < 1:
+        raise RuntimeError("pdfinfo did not give a positive page count")
+    prefix = directory / "page"
+    decode(["pdftoppm", "-r", str(RESOLUTION), "-gray", str(pdf), str(prefix)])
+    return [read_pgm(path) for path in _raster_paths(prefix, int(counts[0]))]
 
 
 def ink_is_near(one: bytes, two: bytes, width: int) -> bool:
@@ -97,17 +111,20 @@ def same_picture(one: GrayscaleRaster, two: GrayscaleRaster) -> bool:
 
 def compare_pages(engine: Path, reference: Path, directory: Path) -> dict:
     ours, theirs = pictures(engine, directory / "ours"), pictures(reference, directory / "theirs")
+    if not ours or not theirs:
+        raise RuntimeError("cannot compare empty page sets")
     different = sum(not same_picture(one, two) for one, two in zip(ours, theirs))
-    return {"pages": len(ours), "reference_pages": len(theirs), "different_pages": different}
+    return {
+        "pages": len(ours), "reference_pages": len(theirs),
+        "different_pages": different + abs(len(ours) - len(theirs)),
+    }
 
 
 def different_files(engine: Path, reference: Path, job: str) -> int:
-    count = 0
-    for suffix in AUXILIARY:
-        want, got = reference / (job + suffix), engine / (job + suffix)
-        if want.exists():
-            count += not got.exists() or got.read_bytes() != want.read_bytes()
-    return count
+    def content(path: Path) -> bytes | None:
+        return path.read_bytes() if path.exists() else None
+
+    return sum(content(reference / (job + suffix)) != content(engine / (job + suffix)) for suffix in AUXILIARY)
 
 
 def typeset(command: list[str], directory: Path, name: str, timeout: int, bibliography: Path) -> dict:
@@ -117,8 +134,11 @@ def typeset(command: list[str], directory: Path, name: str, timeout: int, biblio
     """
     job = name.removesuffix(".tex")
     bbl = directory / f"{job}.bbl"
+    pdf = directory / f"{job}.pdf"
     seconds = []
     for number in range(PASSES):
+        # A source archive or an earlier pass can already contain this file.
+        pdf.unlink(missing_ok=True)
         status, elapsed, _ = call([*command, name], directory, timeout)
         seconds.append(round(elapsed, 2))
         if status is None:
@@ -129,7 +149,8 @@ def typeset(command: list[str], directory: Path, name: str, timeout: int, biblio
             call(["bibtex", job], directory, timeout)
             if bbl.exists():
                 shutil.copy(bbl, bibliography)
-    return {"status": "pdf" if (directory / f"{job}.pdf").exists() else "no_pdf", "seconds": seconds}
+    made_pdf = pdf.is_file() and pdf.stat().st_size > 0
+    return {"status": "pdf" if made_pdf else "no_pdf", "seconds": seconds}
 
 
 def edits(program: Path, form: Path, directory: Path, name: str, args: argparse.Namespace) -> dict:
@@ -140,12 +161,12 @@ def edits(program: Path, form: Path, directory: Path, name: str, args: argparse.
     ]
     status, _, output = call(command, directory, args.case_timeout * (args.edits + 1))
     text = output.decode("utf-8", errors="replace")
-    compared = len(re.findall(r"(?m)^ +clean .* settled ", text))
-    equal = len(re.findall(r"(?m)^ +clean .* equal$", text))
+    trials = re.findall(r"(?m)^ +clean [0-9.]+ settled (?:true|false) (?:true|false) (.+?)\r?$", text)
     first = [float(value) for value in re.findall(r" first ([\d.]+) all ", text)]
+    no_text = status == 0 and not trials and "no text to edit" in text.splitlines()
     return {
-        "compared": compared, "equal": equal,
-        # A paper may have no text to edit, or an edit may lead to an endless macro.
+        "compared": len(trials), "equal": trials.count("equal"), "no_text": no_text,
+        "complete": status == 0 and len(trials) == args.edits,
         "ended": status is not None, "first_page_seconds": first,
     }
 
@@ -154,7 +175,7 @@ def run_case(case: dict, args: argparse.Namespace, form: Path) -> dict:
     source = args.corpus / "sources" / case["arxiv_id"]
     folder, name = os.path.split(case["toplevel"])
     job = name.removesuffix(".tex")
-    row: dict = {"arxiv_id": case["arxiv_id"]}
+    row: dict = {}
     with tempfile.TemporaryDirectory(prefix="engine-") as temporary:
         root = Path(temporary)
         for side in ("reference", "engine"):
@@ -194,7 +215,7 @@ def totals(rows: list[dict]) -> dict:
     result = {
         "papers": len(rows),
         "results": {name: sum(row["result"] == name for row in rows) for name in RESULTS},
-        "pages": sum(row["reference_pages"] for row in ran),
+        "pages": sum(max(row["reference_pages"], row["pages"]) for row in ran),
         "different_pages": sum(row["different_pages"] for row in ran),
         "same_transcript": sum(row["same_transcript"] for row in rows),
         "same_files": sum(not row["different_files"] for row in rows),
@@ -210,6 +231,9 @@ def totals(rows: list[dict]) -> dict:
             "compared": sum(entry["compared"] for entry in edited),
             "equal": sum(entry["equal"] for entry in edited),
             "not_ended": sum(not entry["ended"] for entry in edited),
+            "no_text": sum(entry["no_text"] for entry in edited),
+            "incomplete": sum(entry["ended"] and not entry["complete"] and not entry["no_text"]
+                              for entry in edited),
             "median_first_page_seconds": round(statistics.median(first), 3) if first else None,
         }
     return result
@@ -230,14 +254,19 @@ def markdown(result: dict) -> str:
         edited = total["edits"]
         lines.append(
             f"{edited['equal']} of {edited['compared']} edits in {edited['papers']} papers gave the result "
-            f"of a clean run. The runs of {edited['not_ended']} papers did not end in time."
+            f"of a clean run. {edited['incomplete']} edit runs were incomplete or failed. "
+            f"{edited['not_ended']} timed out and {edited['no_text']} had no text to edit."
         )
     return "\n".join(lines) + "\n"
 
 
 def failed(total: dict) -> bool:
-    bad = total["results"]["different"] or total["results"]["engine_failed"]
-    return bool(bad or total.get("edits", {}).get("equal") != total.get("edits", {}).get("compared"))
+    if not total["pages"] or any(total["results"][name] for name in ("different", "engine_failed", "timeout")):
+        return True
+    if "edits" in total:
+        trials = total["edits"]
+        return bool(trials["incomplete"] or not trials["compared"] or trials["equal"] != trials["compared"])
+    return False
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -271,17 +300,31 @@ def make_format(texrun: Path, directory: Path) -> Path:
         [str(texrun), "--ini", "--epoch", EPOCH, "pdflatex.ini"], directory, 600
     )
     form = directory / "pdflatex.fmt"
-    if status is None or not form.exists():
+    if status != 0 or not form.is_file() or not form.stat().st_size:
         raise RuntimeError(f"the engine made no LaTeX format: {output[-500:].decode(errors='replace')}")
     return form
 
 
 def main() -> int:
     args = parse_arguments()
-    manifest = read_manifest(args.manifest)
-    holdout = manifest.get("purpose") == "holdout"
-    if holdout and args.case:
-        sys.exit("A holdout paper is never measured alone, see docs/holdout.md.")
+    try:
+        manifest = read_manifest(args.manifest)
+    except (OSError, ValueError, TypeError):
+        # Validation itself can identify a paper, even before we know the purpose.
+        raise SystemExit("Cannot read or validate the comparison manifest.") from None
+    if manifest.get("purpose") != "holdout":
+        return compare(args, manifest, holdout=False)
+
+    if args.case or args.shard_index != 0 or args.shard_count != 1 or len(manifest["cases"]) != HOLDOUT_SIZE:
+        sys.exit("A holdout paper is never measured alone. Use the entire set, see docs/holdout.md.")
+    try:
+        return compare(args, manifest, holdout=True)
+    except Exception:
+        # Worker exceptions and tool errors can include IDs, file names and text.
+        raise SystemExit("Holdout comparison failed. Check the setup with development fixtures.") from None
+
+
+def compare(args: argparse.Namespace, manifest: dict, *, holdout: bool) -> int:
     if holdout or args.case:
         args.tier = "full"
     args.corpus = (args.corpus or CACHE / ("holdout" if holdout else "corpus")).resolve()
@@ -289,6 +332,8 @@ def main() -> int:
         "latexd": checkout_revision(args.latexd, args.latexd_revision),
         "suite": checkout_revision(ROOT, args.suite_revision),
     }
+    if holdout and not all(revisions.values()):
+        sys.exit("The holdout requires two clean checkouts or identified Git archives.")
     cases = select_shard(
         select_cases(manifest, args.tier, set(args.case)),
         args.shard_index, args.shard_count,
@@ -300,12 +345,12 @@ def main() -> int:
         ]
         for case in cases if args.case else ():
             command += ["--case", case["arxiv_id"]]
-        subprocess.run(command, check=True)
+        subprocess.run(command, check=True, capture_output=holdout)
     if not args.texrun or (args.edits and not args.editrun):
         subprocess.run(
             ["cargo", "build", "--release", "--locked", "--manifest-path", str(args.latexd / "Cargo.toml"),
              "-p", "tex-engine", "--examples"],
-            check=True,
+            check=True, capture_output=holdout,
         )
     built = Path(os.environ.get("CARGO_TARGET_DIR", args.latexd / "target")) / "release" / "examples"
     args.texrun = (args.texrun or built / "texrun").resolve()
@@ -316,6 +361,7 @@ def main() -> int:
         def measure(case: dict) -> dict:
             row = run_case(case, args, form)
             if not holdout:
+                row["arxiv_id"] = case["arxiv_id"]
                 print(f"{row['arxiv_id']}: {row['result']}", flush=True)
             return row
 
