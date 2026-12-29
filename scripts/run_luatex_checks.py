@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,7 +37,7 @@ class Case:
     body: str
     lines: tuple[str, ...]
     markers: tuple[str, ...]
-    dump_source: str | None = None
+    format_input: str | None = None
     files: tuple[tuple[str, str], ...] = ()
 
 
@@ -246,30 +247,45 @@ PLAIN = Case(
 \shipout\hbox{\storedlabel}
 """,
     ("Restored 36",), ("global nil",),
-    dump_source=PRIMITIVES + r"""\input plain
+    format_input="plaincheck.tex",
+    files=(("plaincheck.tex", PRIMITIVES + r"""\input plain
 \newcount\storednumber
 \storednumber=\directlua{dumpvalue=9 tex.sprint(tostring(dumpvalue))}\relax
 \def\storedlabel{Restored \the\storednumber}
 \dump
-""",
+"""),),
 )
 
 
-def run_tex(command: list[str], directory: Path, job: str, source: str, timeout: int) -> None:
-    (directory / f"{job}.tex").write_text(source, encoding="utf-8")
-    status, _, output = call([*command, f"{job}.tex"], directory, timeout)
-    transcript = directory / f"{job}.log"
+LUATEX_FORMAT = Case(
+    "luatex-format",
+    r"""\newcount\answer
+\answer=\directlua{tex.sprint(6*7)}\relax
+\directlua{texio.write_nl("LUA-CHECK[\fmtname\space\the\answer]")}
+\immediate\write1{Format \the\answer}
+\shipout\hbox{Format \the\answer}
+""",
+    ("Format 42",), ("plain 42",),
+    format_input="luatex.ini",
+)
+
+
+def run_tex(command: list[str], directory: Path, filename: str, timeout: int) -> None:
+    status, _, output = call([*command, filename], directory, timeout)
+    transcript = (directory / filename).with_suffix(".log")
     if status is None:
-        raise RuntimeError(f"{job}.tex timed out after {timeout}s")
+        raise RuntimeError(f"{filename} timed out after {timeout}s")
     if status != 0:
         if transcript.is_file():
-            # texrun writes TeX diagnostics to the log, not to the terminal.
+            # A failed dump can still print a long list of fonts after the first error.
             output += b"\n" + transcript.read_bytes()
-        raise RuntimeError(f"exit {status} in {job}.tex: {output[-512:].decode(errors='replace').strip()}")
+        error = re.search(rb"^! ", output, re.MULTILINE)
+        excerpt = output[error.start():error.start() + 512] if error else output[-512:]
+        raise RuntimeError(f"exit {status} in {filename}: {excerpt.decode(errors='replace').strip()}")
 
 
 def typeset(
-    case: Case, init: list[str], restore: list[str], directory: Path, timeout: int,
+    case: Case, init: list[str], restore: Callable[[str], list[str]], directory: Path, timeout: int,
 ) -> list[GrayscaleRaster]:
     directory.mkdir()
     for name, content in case.files:
@@ -277,14 +293,17 @@ def typeset(
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
     source = PDF_SETUP + case.body + "\\immediate\\closeout1\n\\end\n"
-    if case.dump_source is None:
-        run_tex(init, directory, "check", PRIMITIVES + source, timeout)
+    if case.format_input is None:
+        source = PRIMITIVES + source
+        command = init
     else:
-        run_tex(init, directory, "plaincheck", case.dump_source, timeout)
-        fmt = directory / "plaincheck.fmt"
+        run_tex(init, directory, case.format_input, timeout)
+        fmt = (directory / case.format_input).with_suffix(".fmt")
         if not fmt.is_file() or not fmt.stat().st_size:
-            raise RuntimeError("missing or empty plaincheck.fmt")
-        run_tex(restore, directory, "check", source, timeout)
+            raise RuntimeError(f"missing or empty {fmt.name}")
+        command = restore(fmt.name)
+    (directory / "check.tex").write_text(source, encoding="utf-8")
+    run_tex(command, directory, "check.tex", timeout)
 
     # Identical missing files, empty pages or incorrect numbers must not pass.
     lines = (directory / "result.txt").read_text(encoding="ascii").splitlines()
@@ -319,7 +338,8 @@ DVI_SOURCE = PRIMITIVES + r"""\outputmode=0
 
 def dvi_output(command: list[str], directory: Path, timeout: int) -> bytes:
     directory.mkdir()
-    run_tex(command, directory, "dvi", DVI_SOURCE, timeout)
+    (directory / "dvi.tex").write_text(DVI_SOURCE, encoding="utf-8")
+    run_tex(command, directory, "dvi.tex", timeout)
     data = (directory / "dvi.dvi").read_bytes()
     # Require a standard DVI preamble, LuaTeX banner, one page and a postamble.
     if (not data.startswith(b"\xf7\x02") or not data[15:].startswith(b" LuaTeX output ")
@@ -340,6 +360,7 @@ def main() -> int:
     parser.add_argument("--luatex", default="luatex", help="reference executable on PATH or by path")
     parser.add_argument("--dvi", action="store_true", help="also compare a standard DVI file byte for byte")
     parser.add_argument("--plain", action="store_true", help="also dump and reload installed plain.tex")
+    parser.add_argument("--luatex-format", action="store_true", help="also build and restore the installed luatex.ini")
     parser.add_argument("--modules", action="store_true", help="also load and reuse local Lua modules")
     parser.add_argument("--timeout", type=int, default=30, help="seconds per engine invocation")
     args = parser.parse_args()
@@ -347,20 +368,23 @@ def main() -> int:
     if not reference or not args.texrun.is_file() or args.timeout <= 0:
         parser.error("supply an installed luatex, an existing texrun binary and a positive timeout")
     luatex = [
-        str(Path(reference).resolve()), "-no-shell-escape", "-interaction=nonstopmode", "-halt-on-error",
+        str(Path(reference).resolve()), "-progname=luatex", "-no-shell-escape",
+        "-interaction=nonstopmode", "-halt-on-error",
     ]
     texrun = str(args.texrun.resolve())
     commands = {
-        "reference": ([*luatex, "-ini"], [*luatex, "-fmt=./plaincheck.fmt"]),
+        "reference": ([*luatex, "-ini"], lambda name: [*luatex, f"-fmt=./{name}"]),
         "engine": (
             [texrun, "--program", "luatex", "--ini", "--epoch", EPOCH],
-            [texrun, "--fmt", "plaincheck.fmt", "--epoch", EPOCH],
+            lambda name: [texrun, "--fmt", name, "--epoch", EPOCH],
         ),
     }
     failed = False
     cases = (*CASES, PLAIN) if args.plain else CASES
     if args.modules:
         cases = (*cases, MODULES)
+    if args.luatex_format:
+        cases = (*cases, LUATEX_FORMAT)
     for case in cases:
         with tempfile.TemporaryDirectory(prefix="luatex-") as tmp:
             results = {}

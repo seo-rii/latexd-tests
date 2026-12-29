@@ -148,6 +148,67 @@ class LuaTeXChecks(unittest.TestCase):
                 self.assertEqual((status, restored), (1, ["reference", "engine"]))
                 self.assertIn("(engine)", errors)
 
+    def test_installed_format_requires_a_fresh_dump_and_resolved_plain_macros(self):
+        argv = ["check", "--luatex-format", "--texrun", sys.executable, "--luatex", sys.executable]
+        for problem in ("", "missing", "empty", "partial", "marker"):
+            restored = []
+
+            def call(command, directory, timeout):
+                side = directory.name
+                fmt = directory / "luatex.fmt"
+                if command[-1] == "luatex.ini":
+                    # The installed input must be found through the program's own search.
+                    self.assertFalse(list(directory.iterdir()))
+                    if side == "reference":
+                        self.assertIn("-ini", command)
+                        self.assertIn("-progname=luatex", command)
+                        self.assertIn("-no-shell-escape", command)
+                    else:
+                        self.assertEqual(command[1:4], ["--program", "luatex", "--ini"])
+                    if problem != "missing":
+                        fmt.write_bytes(b"" if problem == "empty" else side.encode())
+                    if problem == "partial":
+                        (directory / "luatex.log").write_bytes(b"! Lua error\n" + b"fonts\n" * 100)
+                        return 1, 0, b""
+                    return 0, 0, b""
+
+                self.assertEqual(command[-1], "check.tex")
+                self.assertNotIn("-ini", command)
+                self.assertNotIn("--ini", command)
+                if side == "reference":
+                    self.assertIn("-fmt=./luatex.fmt", command)
+                else:
+                    self.assertEqual(command[1:3], ["--fmt", "luatex.fmt"])
+                self.assertEqual(fmt.read_bytes(), side.encode())
+                source = (directory / "check.tex").read_text(encoding="utf-8")
+                self.assertIn(r"\newcount\answer", source)
+                self.assertIn(r"\fmtname", source)
+                self.assertNotIn(r"\input", source)
+                restored.append(side)
+                (directory / "result.txt").write_bytes(b"Format 42\n")
+                marker = "unknown 42" if problem == "marker" else "plain 42"
+                (directory / "check.log").write_text(f"LUA-CHECK[{marker}]", encoding="ascii")
+                (directory / "check.pdf").write_bytes(b"page")
+                return 0, 0, b""
+
+            stderr = io.StringIO()
+            with (
+                self.subTest(problem=problem),
+                patch.object(sys, "argv", argv),
+                patch.object(checks, "CASES", ()),
+                patch.object(checks, "call", call),
+                patch.object(checks, "pictures", return_value=[INK]),
+                patch.object(checks, "decode", return_value=b"Format 42\f"),
+                redirect_stdout(io.StringIO()), redirect_stderr(stderr),
+            ):
+                status = checks.main()
+                self.assertEqual(status, int(bool(problem)), stderr.getvalue())
+                self.assertEqual(restored, ["reference", "engine"] if problem in ("", "marker") else [])
+                if problem:
+                    self.assertIn("luatex-format (engine)", stderr.getvalue())
+                if problem == "partial":
+                    self.assertIn("! Lua error", stderr.getvalue())
+
     def test_deferred_lua_reads_each_shipouts_registers(self):
         expected = b"LUA-CHECK[copy 1 9]\nLUA-CHECK[copy 2 13]\nLUA-CHECK[total 2]\n"
         for log in (expected, expected.replace(b"1 9", b"1 3"), expected.replace(b"2 13", b"2 9"),

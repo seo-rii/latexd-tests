@@ -582,7 +582,16 @@ Add `--plain` to run a separate job with the installed `plain.tex`, its fonts
 and hyphenation patterns. Each engine builds its own format and loads it in a
 fresh process. The check verifies that the TeX macro and count register survive
 the round trip, the Lua global is unset, and both engines render the same
-one-page result. The suite does not require or test a LuaLaTeX format.
+one-page result.
+
+Add `--luatex-format` to exercise the distribution's `luatex.ini` with its
+Lua modules and generated language data (`language.dat.lua`). In separate
+empty directories, each engine builds `luatex.fmt` and starts a new process
+that explicitly loads its local file. The job allocates a register with
+plain TeX's `\newcount` and stores a value computed by Lua. The check reads
+`\fmtname` and the value from the log and verifies the value in the output
+file and on the rendered page. Both format checks can run together.
+Neither requires a LuaLaTeX format.
 
 ## Renderer benchmark
 
