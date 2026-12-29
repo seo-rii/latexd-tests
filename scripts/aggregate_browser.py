@@ -57,6 +57,30 @@ def merge(manifest: dict, tier: str, shards: list[dict]) -> dict:
     return report
 
 
+def prior_failures(manifest: dict, tier: str, report: dict, prior: dict) -> dict:
+    """Measure a previous failure set under the current run's checks.
+
+    The full current tier has already been checked by merge(). Validate the
+    prior tier separately, since it may have run a different edit workload.
+    Do not trust either report's summary or compare timings across workloads.
+    """
+    if not isinstance(prior, dict):
+        raise ValueError("invalid prior browser report")
+    _, previous = select_projects(manifest, tier, [], prior, False, prior.get("visible_edits", 0))
+    rows = [row for row in report["cases"] if not previous[row["id"]]["ok"]]
+    summary = summarize(
+        rows, {}, report.get("visible_edits", 0), report.get("verify_page_geometry", False),
+    )
+    return {
+        "total": summary["total"],
+        "passed": summary["passed"],
+        "automatic": summary["automatic"],
+        "page_errors": sum(row["page_errors"] for row in rows),
+        "painted_pages": sum(row["painted_pages"] for row in rows),
+        **{key: summary[key] for key in ("edit_to_visible", "page_geometry") if key in summary},
+    }
+
+
 def markdown(report: dict) -> str:
     summary = report["summary"]
     lines = [
@@ -65,6 +89,15 @@ def markdown(report: dict) -> str:
         f"- {summary['passed']} of {summary['total']} projects passed",
         f"- {summary['automatic']} opened without a manual entry selection",
     ]
+    if "prior_failures" in summary:
+        retry = summary["prior_failures"]
+        lines.append(
+            f"- {retry['passed']} of {retry['total']} previous failures passed the current checks"
+            f" ({retry['automatic']} opened automatically)"
+        )
+        if "edit_to_visible" in retry:
+            edits = retry["edit_to_visible"]
+            lines.append(f"- {edits['completed']} of {edits['requested']} edits on previous failures became visible")
     if "page_geometry" in summary:
         geometry = summary["page_geometry"]
         lines.append(f"- {geometry['pages']} page sizes agree in {geometry['documents']} documents")
@@ -92,15 +125,26 @@ def main() -> None:
     parser.add_argument("--tier", required=True, choices=("full", "smoke"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--require-automatic", action="store_true")
+    parser.add_argument(
+        "--prior-run", type=Path,
+        help="Summarize the current results for all failures of a previous complete tier",
+    )
     parser.add_argument("reports", type=Path, nargs="+")
     args = parser.parse_args()
-    if args.output.resolve() in {path.resolve() for path in [args.manifest, *args.reports]}:
-        parser.error("--output must differ from the manifest and the shard reports")
+    inputs = [args.manifest, *args.reports]
+    if args.prior_run is not None:
+        inputs.append(args.prior_run)
+    if args.output.resolve() in {path.resolve() for path in inputs}:
+        parser.error("--output must differ from the manifest and all input reports")
     try:
+        manifest = read_manifest(args.manifest)
         report = merge(
-            read_manifest(args.manifest), args.tier,
+            manifest, args.tier,
             [json.loads(path.read_text(encoding="utf-8")) for path in args.reports],
         )
+        if args.prior_run is not None:
+            prior = json.loads(args.prior_run.read_text(encoding="utf-8"))
+            report["summary"]["prior_failures"] = prior_failures(manifest, args.tier, report, prior)
     except (KeyError, TypeError, ValueError, OSError) as error:
         parser.error(f"invalid browser reports ({error})")
     args.output.parent.mkdir(parents=True, exist_ok=True)

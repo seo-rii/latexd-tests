@@ -188,6 +188,22 @@ The command refuses missing, repeated or interrupted shards, and shards with
 different modules, browsers or options. The result has the format of one
 unsharded report and can serve as a `--baseline`.
 
+To recheck all previous failures with a stronger workload, run the full
+tier with the desired checks and pass the earlier full report to the
+aggregator. A single complete report also works in place of the shards.
+
+```bash
+python3 scripts/aggregate_browser.py --tier full --require-automatic \
+  --prior-run artifacts/previous.json --output artifacts/recheck.json \
+  artifacts/browser-shard-*.json
+```
+
+The aggregator verifies both sets of versioned projects and recomputes
+`summary.prior_failures` from the current measurements. The full tier
+still determines the exit code. An earlier import-only run can identify
+the projects for an edit trial. Timing comparisons using `--baseline`
+still require the same edit count.
+
 ### Compare every browser page size
 
 With Poppler's `pdfinfo` on the path, run the following after fetching

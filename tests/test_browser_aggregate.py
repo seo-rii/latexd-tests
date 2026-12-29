@@ -97,7 +97,7 @@ class BrowserAggregateTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.merge()
 
-    def run_command(self, shards):
+    def run_command(self, shards, prior=None):
         output, errors, code = io.StringIO(), io.StringIO(), 0
         with tempfile.TemporaryDirectory() as directory:
             paths = []
@@ -106,6 +106,10 @@ class BrowserAggregateTests(unittest.TestCase):
                 paths[-1].write_text(json.dumps(shard), encoding="utf-8")
             target = Path(directory) / "browser.json"
             argv = ["aggregate_browser.py", "--tier", "full", "--output", str(target), *map(str, paths)]
+            if prior is not None:
+                source = Path(directory, "prior.json")
+                source.write_text(json.dumps(prior), encoding="utf-8")
+                argv.extend(["--prior-run", str(source)])
             with patch.object(sys, "argv", argv), redirect_stdout(output), redirect_stderr(errors):
                 try:
                     aggregate_browser.main()
@@ -113,6 +117,43 @@ class BrowserAggregateTests(unittest.TestCase):
                     code = error.code
             written = json.loads(target.read_text(encoding="utf-8")) if target.exists() else None
         return code, written, output.getvalue(), errors.getvalue()
+
+    def earlier_import(self):
+        rows = [case_metrics(p, success()) for p in self.manifest["cases"]]
+        for row in rows[:29]:
+            row.update(ok=False, stage="compile", category="other")
+        # Older import-only runs did not have a summary or manifest hash.
+        return {"cases": rows[::-1]}
+
+    def test_prior_failures_are_rechecked_even_when_the_workloads_differ(self):
+        prior = self.earlier_import()
+        prior["summary"] = {"passed": 100}
+        code, report, output, _ = self.run_command(self.shards, prior)
+        self.assertEqual(code, 0)
+        retry = report["summary"]["prior_failures"]
+        self.assertEqual((retry["total"], retry["automatic"], retry["passed"]), (29, 29, 29))
+        self.assertEqual(retry["page_geometry"]["pages"], 58)
+        self.assertEqual(retry["painted_pages"], 58)
+        self.assertEqual(retry["page_errors"], 0)
+        self.assertIn("29 of 29 previous failures", output)
+        self.assertIn("58 of 58 edits on previous failures", output)
+        self.rows[17].update(ok=False, stage="edit", category="not_visible", samples=[])
+        self.rows[40].update(ok=False, stage="edit", category="not_visible", samples=[])
+        code, report, _, _ = self.run_command(self.shards, prior)
+        self.assertEqual((code, report["summary"]["passed"]), (1, 98))
+        retry = report["summary"]["prior_failures"]
+        self.assertEqual((retry["passed"], retry["edit_to_visible"]["completed"]), (28, 56))
+
+    def test_prior_failure_summary_requires_complete_matching_pins(self):
+        prior = self.earlier_import()
+        for bad in (
+            [], {"cases": prior["cases"][1:]}, dict(prior, selected=99),
+            dict(prior, manifest_sha256="b" * 64), dict(prior, visible_edits=2),
+            {"cases": [dict(prior["cases"][0], version="v999"), *prior["cases"][1:]]},
+        ):
+            with self.subTest():
+                code, report, _, _ = self.run_command(self.shards, bad)
+                self.assertEqual((code, report), (2, None))
 
     def test_command_fails_on_a_failed_project_and_still_writes_the_report(self):
         code, report, output, _ = self.run_command(self.shards)
