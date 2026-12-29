@@ -139,6 +139,36 @@ CASES = (
         ("Counter 27",), ("함수 27",),
     ),
     Case(
+        "deferred",
+        r"""\directlua{
+  local f=lua.get_functions_table()
+  f[7]=function(n) tex.sprint("Slot "..n) end
+  f[9]=function(n) tex.count[17]=n end
+  copies=0
+}
+\luadef\label=7
+{\global\protected\luadef\setnumber=9}
+\edef\invoke{\setnumber}
+\edef\text{\label}
+\edef\offset{\pdfvariable horigin}
+\offset=8pt
+\count17=3
+\setbox1=\hbox{\text\latelua{
+  copies=copies+1
+  texio.write_nl("LUA-CHECK[copy "..copies.." "..(\the\count17).."]")
+}}
+\setbox2=\hbox{\latelua{error("unshipped")}}
+\invoke
+\immediate\write1{\text}
+\shipout\copy1
+\count17=13
+\immediate\write1{\text}
+\shipout\box1
+\directlua{texio.write_nl("LUA-CHECK[total "..copies.."]")}
+""",
+        ("Slot 7", "Slot 7"), ("copy 1 9", "copy 2 13", "total 2"),
+    ),
+    Case(
         "callbacks",
         r"""\directlua{
   local n=0

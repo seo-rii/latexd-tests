@@ -112,6 +112,19 @@ class LuaTeXChecks(unittest.TestCase):
                 self.assertEqual((status, restored), (1, ["reference", "engine"]))
                 self.assertIn("(engine)", errors)
 
+    def test_deferred_lua_reads_each_shipouts_registers(self):
+        expected = b"LUA-CHECK[copy 1 9]\nLUA-CHECK[copy 2 13]\nLUA-CHECK[total 2]\n"
+        for log in (expected, expected.replace(b"1 9", b"1 3"), expected.replace(b"2 13", b"2 9"),
+                    expected.replace(b"total 2", b"total 3")):
+            with self.subTest(log=log):
+                status, errors = self.compare(
+                    case_name="deferred", writes=b"Slot 7\nSlot 7\n", log=log,
+                    text=b"Slot 7\fSlot 7\f",
+                )
+                self.assertEqual(status, 0 if log == expected else 1, errors)
+                if status:
+                    self.assertIn("expected log markers", errors)
+
     def test_callbacks_must_run_in_order_and_finish_the_job(self):
         markers = [
             "start 1", "finish 1 true", "stop 1",
