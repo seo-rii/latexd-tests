@@ -467,7 +467,14 @@ LUALATEX_OPENTYPE = r"""\documentclass{article}
 \begin{document}
 \pagestyle{empty}
 \font\demo="file:lmroman10-regular.otf:mode=node;script=latn;+liga;+kern" at 16pt
-\demo AV office café ffi
+\demo\relax
+\directlua{
+  local id=font.id("demo")
+  local f=font.getfont(id)
+  local c=f.characters[65]
+  texio.write_nl("LUA-CHECK["..tostring(id==font.current()).." "..f.size.." "..math.floor(c.width).." "..c.index.." "..math.floor(f.parameters.quad).."]")
+}
+AV office café ffi
 \par
 \font\other="name:LMRoman10-Regular:mode=node;script=latn;+tlig" at 16pt
 \other Test---yes
@@ -489,7 +496,11 @@ def check_opentype_fonts(output: str) -> None:
 def lualatex_opentype(restore: list[str], directory: Path, timeout: int, *, engine: bool) -> GrayscaleRaster:
     (directory / "opentype.tex").write_text(LUALATEX_OPENTYPE, encoding="utf-8")
     output = run_tex(restore, directory, "opentype.tex", timeout)
-    lualatex_log(directory / "opentype.log", output, engine=engine, expect_pages=True)
+    log = lualatex_log(directory / "opentype.log", output, engine=engine, expect_pages=True)
+    markers = re.findall(r"LUA-CHECK\[([^\]]*)\]", log.replace("\n", ""))
+    # Current font, size, capital A width, glyph index and em size in Latin Modern.
+    if markers != ["true 1048576 786432 27 1048576"]:
+        raise RuntimeError(f"unexpected OpenType font metrics {markers}")
     pdf = directory / "opentype.pdf"
     page = check_pdf(pdf, ("AV office café ffi Test—yes",), normalize=article_words)[0]
     check_opentype_fonts(decode(["pdffonts", str(pdf)]).decode())
