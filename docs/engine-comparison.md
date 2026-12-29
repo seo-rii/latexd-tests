@@ -11,7 +11,7 @@ python3 scripts/run_engine_comparison.py --latexd ../latexd --tier full --edits 
 ```
 
 This needs a TeX Live installation with `pdflatex`, BibTeX and the packages of the
-papers, a Rust toolchain and Poppler. Use `--case`, `--shard-index` and
+papers, a Rust toolchain, Poppler and MuPDF tools. Use `--case`, `--shard-index` and
 `--shard-count` to select development papers. `--jobs` sets the number of workers.
 
 ## What is compared
@@ -24,13 +24,14 @@ TeX can still produce a usable PDF after a recoverable error.
 
 - **Pages.** `pdfinfo` must report a positive page count for each PDF. `pdftoppm`
   draws it at 50 dpi. The harness requires exactly one readable raster for each
-  page from 1 through that count, in numeric order. A failed decoder, diagnostic
-  on standard error, timeout or incomplete raster set stops the comparison.
-  One diagnostic is compared explicitly. When an imported drawing closes an
-  already closed path, Poppler reports `No current point in closepath`. Both
-  sides must have the same number of these messages and no other diagnostics.
-  The report counts these occurrences in `shared_path_errors`. All pages still
-  undergo the same pixel comparison.
+  page from 1 through that count, in numeric order. Decoder failure, timeout or an
+  incomplete raster set stops the comparison. Poppler warnings and redundant
+  path closures must match on both sides, ignoring byte offsets. Other engine
+  syntax errors stop the comparison. For warnings or a syntax error confined
+  to the reference, MuPDF must also render every page of both documents.
+  The report counts the union of pages that differ in either renderer, with
+  separate counts for shared path errors, reference errors and pages checked
+  twice. An all-blank independent reference render is rejected.
   A page differs if its size differs or if a dark pixel has no ink within one
   pixel on the other page. An unpaired page on either side also counts as a
   difference. The total uses the larger page count of each pair.

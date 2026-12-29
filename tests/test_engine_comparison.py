@@ -141,7 +141,19 @@ class PictureTests(unittest.TestCase):
         error = b"Syntax Error (1): No current point in closepath\n"
         result = compare(error, error.replace(b"(1)", b"(42)"))
         self.assertEqual((result["shared_path_errors"], result["different_pages"]), (1, 0))
-        for other in (b"", error * 2, error + b"Syntax Error: unsupported image"):
+        warning = b"Syntax Warning: font type"
+        broken = b"Syntax Error: invalid stream"
+        with patch.object(comparison, "second_render", return_value=[raster([0] * 16)]):
+            self.assertEqual(compare(warning, warning)["second_render_pages"], 1)
+            self.assertEqual(compare(b"", broken)["reference_stream_errors"], 1)
+        with patch.object(comparison, "second_render", return_value=[raster([255] * 16)]):
+            with self.assertRaises(RuntimeError):
+                compare(b"", broken)
+        with patch.object(comparison, "second_render", side_effect=[[raster([255] * 16)], [raster([0] * 16)]]):
+            self.assertEqual(compare(warning, warning)["different_pages"], 1)
+        with self.assertRaises(RuntimeError):
+            compare(broken, broken)
+        for other in (b"", error * 2, error + warning):
             with self.assertRaises(RuntimeError):
                 compare(error, other)
 
@@ -207,7 +219,7 @@ class ComparisonTests(unittest.TestCase):
                 "--output", str(root / "result.json"), "--no-fetch", *selection, *extra,
             ]
 
-            def picture(pdf: Path, _directory: Path, _path_errors: list[int]) -> list[GrayscaleRaster]:
+            def picture(pdf: Path, _directory: Path, _diagnostics: list[bytes]) -> list[GrayscaleRaster]:
                 ink = [255] * 16
                 ink[15 if "shifted" in pdf.read_text() else 0] = 0
                 return [raster([255] * 16), raster(ink)]

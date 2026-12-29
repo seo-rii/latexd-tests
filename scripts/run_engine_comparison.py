@@ -68,34 +68,28 @@ def transcript(path: Path) -> str:
     return re.sub(r"id=\d+,", "", text)
 
 
-def decode(command: list[str], path_errors: list[int] | None = None) -> bytes:
+def decode(command: list[str], diagnostics: list[bytes] | None = None) -> bytes:
     # Poppler can exit successfully after reporting a decoding error and
     # substituting a blank page. Never copy its diagnostics into the report.
     done = subprocess.run(
         command, env={**os.environ, "LC_ALL": "C"}, capture_output=True, timeout=600, check=True,
     )
-    diagnostics = done.stderr.strip().splitlines()
-    if diagnostics:
-        # A shared imported drawing can close a path twice. Poppler ignores the
-        # second close. Compare the number of occurrences, never file offsets
-        # (the PDF objects can be laid out differently).
-        if path_errors is None or not all(
-            re.fullmatch(rb"Syntax Error(?: \([0-9]+\))?: No current point in closepath", line)
-            for line in diagnostics
-        ):
+    for line in done.stderr.strip().splitlines():
+        if diagnostics is None or not line.startswith((b"Syntax Error", b"Syntax Warning")):
             raise RuntimeError(f"{command[0]} reported a PDF diagnostic")
-        path_errors.append(len(diagnostics))
+        # The same drawing can start at different offsets in the two PDFs.
+        diagnostics.append(re.sub(rb"^(Syntax (?:Error|Warning)) \([0-9]+\):", rb"\1:", line))
     return done.stdout
 
 
-def pictures(pdf: Path, directory: Path, path_errors: list[int] | None = None) -> list[GrayscaleRaster]:
+def pictures(pdf: Path, directory: Path, diagnostics: list[bytes] | None = None) -> list[GrayscaleRaster]:
     directory.mkdir()
     info = decode(["pdfinfo", str(pdf)])
     counts = re.findall(rb"^Pages:[ \t]*([0-9]+)[ \t\r]*$", info, re.MULTILINE)
     if len(counts) != 1 or int(counts[0]) < 1:
         raise RuntimeError("pdfinfo did not give a positive page count")
     prefix = directory / "page"
-    decode(["pdftoppm", "-r", str(RESOLUTION), "-gray", str(pdf), str(prefix)], path_errors)
+    decode(["pdftoppm", "-r", str(RESOLUTION), "-gray", str(pdf), str(prefix)], diagnostics)
     return [read_pgm(path) for path in _raster_paths(prefix, int(counts[0]))]
 
 
@@ -118,20 +112,55 @@ def same_picture(one: GrayscaleRaster, two: GrayscaleRaster) -> bool:
     return one.pixels == two.pixels or all(ink_is_near(*pair, one.width) for pair in pairs)
 
 
+def second_render(pdf: Path, directory: Path, count: int) -> list[GrayscaleRaster]:
+    """Cross-check PDF pairs that Poppler could read only with diagnostics."""
+    directory.mkdir()
+    prefix = directory / "page"
+    subprocess.run(
+        ["mutool", "draw", "-q", "-r", str(RESOLUTION), "-c", "gray", "-F", "pnm",
+         "-o", f"{prefix}-%d.pgm", str(pdf)],
+        capture_output=True, check=True, timeout=600,
+    )
+    return [read_pgm(path) for path in _raster_paths(prefix, count)]
+
+
 def compare_pages(engine: Path, reference: Path, directory: Path) -> dict:
-    left: list[int] = []
-    right: list[int] = []
+    left: list[bytes] = []
+    right: list[bytes] = []
     ours = pictures(engine, directory / "ours", left)
     theirs = pictures(reference, directory / "theirs", right)
-    if left != right:
-        raise RuntimeError("the two documents have different PDF path diagnostics")
     if not ours or not theirs:
         raise RuntimeError("cannot compare empty page sets")
-    different = sum(not same_picture(one, two) for one, two in zip(ours, theirs))
+    different = {i for i, pair in enumerate(zip(ours, theirs)) if not same_picture(*pair)}
+    redundant = b"Syntax Error: No current point in closepath"
+    counts = {}
+    if left or right:
+        if left.count(redundant) != right.count(redundant):
+            raise RuntimeError("the two documents have different PDF path diagnostics")
+        if redundant in left:
+            counts["shared_path_errors"] = left.count(redundant)
+        if any(item != redundant and not item.startswith(b"Syntax Warning:") for item in left):
+            raise RuntimeError("the engine PDF has a decoding error")
+        if sorted(item for item in left if item.startswith(b"Syntax Warning:")) != sorted(
+            item for item in right if item.startswith(b"Syntax Warning:")
+        ):
+            raise RuntimeError("the two documents have different PDF warnings")
+        if any(item != redundant for item in right):
+            # A damaged imported stream can survive in the reference. A complete
+            # second render is required in addition to the original Poppler check.
+            check = second_render(engine, directory / "check-engine", len(ours))
+            oracle = second_render(reference, directory / "check-reference", len(theirs))
+            if not any(min(page.pixels) < LIGHT for page in oracle):
+                raise RuntimeError("the independent reference render was blank")
+            different.update(i for i, pair in enumerate(zip(check, oracle)) if not same_picture(*pair))
+            counts["second_render_pages"] = max(len(ours), len(theirs))
+            counts["reference_stream_errors"] = sum(
+                item.startswith(b"Syntax Error") and item != redundant for item in right
+            )
     return {
-        **({"shared_path_errors": sum(left)} if left else {}),
+        **counts,
         "pages": len(ours), "reference_pages": len(theirs),
-        "different_pages": different + abs(len(ours) - len(theirs)),
+        "different_pages": len(different) + abs(len(ours) - len(theirs)),
     }
 
 
@@ -233,6 +262,8 @@ def totals(rows: list[dict]) -> dict:
         "pages": sum(max(row["reference_pages"], row["pages"]) for row in ran),
         "different_pages": sum(row["different_pages"] for row in ran),
         "shared_path_errors": sum(row.get("shared_path_errors", 0) for row in ran),
+        "second_render_pages": sum(row.get("second_render_pages", 0) for row in ran),
+        "reference_stream_errors": sum(row.get("reference_stream_errors", 0) for row in ran),
         "same_transcript": sum(row["same_transcript"] for row in rows),
         "same_files": sum(not row["different_files"] for row in rows),
         "seconds": {
@@ -266,6 +297,11 @@ def markdown(result: dict) -> str:
         f"{total['same_files']} are equal.",
         f"pdfTeX took {total['seconds']['reference']} s and the engine {total['seconds']['engine']} s.",
     ]
+    if total.get("second_render_pages"):
+        lines.append(
+            f"MuPDF also checked {total['second_render_pages']} pages. "
+            f"Reference PDF syntax errors beyond shared path diagnostics: {total['reference_stream_errors']}."
+        )
     if "edits" in total:
         edited = total["edits"]
         lines.append(
