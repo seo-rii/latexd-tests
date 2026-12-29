@@ -553,7 +553,13 @@ Lua log markers, page count and per-page PDF text.
 The check rejects blank pages and compares page size and ink at 50 DPI with
 the engine suite's one-pixel tolerance. Temporary outputs are discarded.
 
-Add `--plain` to run an eighth job with the installed `plain.tex`, its fonts
+Add `--modules` to create `helper.lua` and `localpkg/nested.lua` in each engine's
+working directory. A two-page job loads the second module through the first,
+then calls `require` again on both names after the first shipout. It checks
+table identity in `package.loaded`, one log marker per module initialization
+and a shared counter in the rendered text. This runs with shell escape disabled.
+
+Add `--plain` to run a separate job with the installed `plain.tex`, its fonts
 and hyphenation patterns. Each engine builds its own format and loads it in a
 fresh process. The check verifies that the TeX macro and count register survive
 the round trip, the Lua global is unset, and both engines render the same

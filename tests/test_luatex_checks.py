@@ -52,6 +52,42 @@ class LuaTeXChecks(unittest.TestCase):
     def test_two_matching_pages(self):
         self.assertEqual(self.compare(), (0, ""))
 
+    def test_modules_are_local_to_each_engine_and_only_loaded_once(self):
+        expected = b"LUA-CHECK[nested]\nLUA-CHECK[helper]\nLUA-CHECK[shared 21]\n"
+        for log in (expected, b"LUA-CHECK[nested]\n" + expected, expected.replace(b"21", b"20")):
+            sides = []
+
+            def call(command, directory, timeout):
+                sides.append(directory.name)
+                source = (directory / command[-1]).read_text(encoding="utf-8")
+                self.assertIn('require("helper")', source)
+                self.assertIn('package.loaded["localpkg.nested"]', source)
+                helper = directory / "helper.lua"
+                nested = directory / "localpkg/nested.lua"
+                self.assertIn('require("localpkg.nested")', helper.read_text(encoding="utf-8"))
+                self.assertIn("value = 20", nested.read_text(encoding="utf-8"))
+                (directory / "result.txt").write_bytes(b"Module 21\nModule 22\n")
+                (directory / "check.log").write_bytes(log)
+                (directory / "check.pdf").write_bytes(b"page")
+                return 0, 0, b""
+
+            stderr = io.StringIO()
+            argv = ["check", "--modules", "--texrun", sys.executable, "--luatex", sys.executable]
+            with (
+                self.subTest(log=log),
+                patch.object(sys, "argv", argv),
+                patch.object(checks, "CASES", ()),
+                patch.object(checks, "call", call),
+                patch.object(checks, "pictures", return_value=[INK, INK]),
+                patch.object(checks, "decode", return_value=b"Module 21\fModule 22\f"),
+                redirect_stdout(io.StringIO()), redirect_stderr(stderr),
+            ):
+                status = checks.main()
+                self.assertEqual(sides, ["reference", "engine"])
+                self.assertEqual(status, 0 if log == expected else 1, stderr.getvalue())
+                if status:
+                    self.assertIn("expected log markers", stderr.getvalue())
+
     def plain(self, *, dump_status=0, fmt=b"format", restore_status=0, marker="global nil"):
         restored = []
 

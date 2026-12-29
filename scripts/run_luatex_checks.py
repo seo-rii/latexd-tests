@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare INITEX jobs and an optional plain TeX format round trip with LuaTeX and texrun."""
+"""Compare LuaTeX and texrun on INITEX jobs, local Lua modules and plain TeX formats."""
 from __future__ import annotations
 
 import argparse
@@ -37,6 +37,7 @@ class Case:
     lines: tuple[str, ...]
     markers: tuple[str, ...]
     dump_source: str | None = None
+    files: tuple[tuple[str, str], ...] = ()
 
 
 CASES = (
@@ -197,6 +198,44 @@ CASES = (
 )
 
 
+MODULES = Case(
+    "modules",
+    r"""\edef\first{\directlua{
+  assert(package.loaded.helper==nil and package.loaded["localpkg.nested"]==nil)
+  saved=require("helper")
+  tex.sprint(saved.label())
+}}
+\immediate\write1{\first}
+\shipout\hbox{\first}
+\edef\second{\directlua{
+  local helper=require("helper")
+  local nested=require("localpkg.nested")
+  assert(helper==saved and nested==saved.counter)
+  assert(package.loaded.helper==helper)
+  assert(package.loaded["localpkg.nested"]==nested)
+  texio.write_nl("LUA-CHECK[shared "..nested.value.."]")
+  tex.sprint(helper.label())
+}}
+\immediate\write1{\second}
+\shipout\hbox{\second}
+""",
+    ("Module 21", "Module 22"), ("nested", "helper", "shared 21"),
+    files=(
+        ("helper.lua", """local counter = require("localpkg.nested")
+texio.write_nl("LUA-CHECK[helper]")
+local function label()
+  counter.value = counter.value + 1
+  return "Module " .. counter.value
+end
+return { counter = counter, label = label }
+"""),
+        ("localpkg/nested.lua", """texio.write_nl("LUA-CHECK[nested]")
+return { value = 20 }
+"""),
+    ),
+)
+
+
 PLAIN = Case(
     "plain",
     r"""\storednumber=\directlua{
@@ -233,6 +272,10 @@ def typeset(
     case: Case, init: list[str], restore: list[str], directory: Path, timeout: int,
 ) -> list[GrayscaleRaster]:
     directory.mkdir()
+    for name, content in case.files:
+        path = directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
     source = PDF_SETUP + case.body + "\\immediate\\closeout1\n\\end\n"
     if case.dump_source is None:
         run_tex(init, directory, "check", PRIMITIVES + source, timeout)
@@ -297,6 +340,7 @@ def main() -> int:
     parser.add_argument("--luatex", default="luatex", help="reference executable on PATH or by path")
     parser.add_argument("--dvi", action="store_true", help="also compare a standard DVI file byte for byte")
     parser.add_argument("--plain", action="store_true", help="also dump and reload installed plain.tex")
+    parser.add_argument("--modules", action="store_true", help="also load and reuse local Lua modules")
     parser.add_argument("--timeout", type=int, default=30, help="seconds per engine invocation")
     args = parser.parse_args()
     reference = shutil.which(args.luatex)
@@ -315,6 +359,8 @@ def main() -> int:
     }
     failed = False
     cases = (*CASES, PLAIN) if args.plain else CASES
+    if args.modules:
+        cases = (*cases, MODULES)
     for case in cases:
         with tempfile.TemporaryDirectory(prefix="luatex-") as tmp:
             results = {}
