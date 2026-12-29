@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Compare two self-contained INITEX jobs with installed LuaTeX and texrun."""
+from __future__ import annotations
+
+import argparse
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+from pdf_diff import GrayscaleRaster
+from run_engine_comparison import DARK, EPOCH, call, decode, pictures, same_picture
+
+
+# Bare LuaTeX needs its extended primitives enabled. Use the same source on
+# engines where they are already available.
+PREAMBLE = r"""\catcode123=1
+\catcode125=2
+\ifx\outputmode\undefined
+  \directlua{tex.enableprimitives('',tex.extraprimitives())}
+\fi
+\outputmode=1
+\pagewidth=240bp \pageheight=180bp
+\font\rm=cmr10 at 18pt \rm
+\immediate\openout1=result.txt
+"""
+
+
+@dataclass(frozen=True)
+class Case:
+    name: str
+    body: str
+    lines: tuple[str, ...]
+    markers: tuple[str, ...]
+
+
+CASES = (
+    Case(
+        "product",
+        r"""\def\factor{6}
+\count17=7
+\count18=\directlua{
+  local n=\factor*\the\count17
+  texio.write_nl("LUA-CHECK["..n.."]")
+  tex.sprint(tostring(n))
+}\relax
+\immediate\write1{Product \the\count18}
+\shipout\hbox{Product \the\count18}
+""",
+        ("Product 42",), ("42",),
+    ),
+    Case(
+        "state",
+        r"""\count17=\directlua{
+  total=11
+  texio.write_nl("LUA-CHECK["..total.."]")
+  tex.sprint(tostring(total))
+}\relax
+\immediate\write1{Total \the\count17}
+\shipout\hbox{Total \the\count17}
+\count17=\directlua{
+  total=total*3+1
+  texio.write_nl("LUA-CHECK["..total.."]")
+  tex.sprint(tostring(total))
+}\relax
+\immediate\write1{Total \the\count17}
+\shipout\hbox{\kern24pt Total \the\count17}
+""",
+        ("Total 11", "Total 34"), ("11", "34"),
+    ),
+)
+
+
+def typeset(case: Case, command: list[str], directory: Path, timeout: int) -> list[GrayscaleRaster]:
+    directory.mkdir()
+    source = PREAMBLE + case.body + "\\immediate\\closeout1\n\\end\n"
+    (directory / "check.tex").write_text(source, encoding="ascii")
+    status, _, output = call([*command, "check.tex"], directory, timeout)
+    transcript = directory / "check.log"
+    if status is None:
+        raise RuntimeError(f"typesetting timed out after {timeout}s")
+    if status != 0:
+        if transcript.is_file():
+            # texrun writes TeX diagnostics to the log, not to the terminal.
+            output += b"\n" + transcript.read_bytes()
+        raise RuntimeError(f"exit {status}: {output[-512:].decode(errors='replace').strip()}")
+
+    # Identical missing files, empty pages or incorrect numbers must not pass.
+    lines = (directory / "result.txt").read_text(encoding="ascii").splitlines()
+    if tuple(lines) != case.lines:
+        raise RuntimeError(f"expected writes {case.lines}, got {lines}")
+    log = transcript.read_text(encoding="utf-8", errors="replace")
+    markers = re.findall(r"^LUA-CHECK\[(.*?)\]", log, re.MULTILINE)
+    if tuple(markers) != case.markers:
+        raise RuntimeError(f"expected log markers {case.markers}, got {markers}")
+
+    pdf = directory / "check.pdf"
+    if not pdf.is_file() or not pdf.stat().st_size:
+        raise RuntimeError("missing or empty check.pdf")
+    pages = pictures(pdf, directory / "pages")
+    if len(pages) != len(case.lines):
+        raise RuntimeError(f"expected {len(case.lines)} pages, got {len(pages)}")
+    if any(not page.pixels or min(page.pixels) >= DARK for page in pages):
+        raise RuntimeError("blank page")
+    text = decode(["pdftotext", "-enc", "UTF-8", str(pdf), "-"]).decode()
+    labels = tuple(page.strip() for page in text.removesuffix("\f").split("\f"))
+    if labels != case.lines:
+        raise RuntimeError(f"expected PDF text {case.lines}, got {labels}")
+    return pages
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--texrun", required=True, type=Path, help="texrun built with the luatex feature")
+    parser.add_argument("--luatex", default="luatex", help="reference executable on PATH or by path")
+    parser.add_argument("--timeout", type=int, default=30, help="seconds per typesetting run")
+    args = parser.parse_args()
+    reference = shutil.which(args.luatex)
+    if not reference or not args.texrun.is_file() or args.timeout <= 0:
+        parser.error("supply an installed luatex, an existing texrun binary and a positive timeout")
+    commands = {
+        "reference": [
+            str(Path(reference).resolve()), "-ini", "-no-shell-escape", "-interaction=nonstopmode",
+            "-halt-on-error",
+        ],
+        "engine": [str(args.texrun.resolve()), "--program", "luatex", "--ini", "--epoch", EPOCH],
+    }
+    failed = False
+    for case in CASES:
+        with tempfile.TemporaryDirectory(prefix="luatex-") as tmp:
+            results = {}
+            for side, command in commands.items():
+                try:
+                    results[side] = typeset(case, command, Path(tmp) / side, args.timeout)
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                    print(f"{case.name} ({side}): {error}", file=sys.stderr)
+                    failed = True
+            if len(results) != 2:
+                continue
+            for number, (left, right) in enumerate(zip(results["reference"], results["engine"]), 1):
+                if not same_picture(left, right):
+                    print(f"{case.name}: page {number} size or ink differs", file=sys.stderr)
+                    failed = True
+                    break
+            else:
+                print(f"{case.name}: matched {len(case.lines)} page(s), writes and log markers")
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

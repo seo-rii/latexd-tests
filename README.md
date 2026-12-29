@@ -522,6 +522,29 @@ PDFs and color-coded PNG diffs to help diagnose syntax-level regressions. See
 [`docs/component-diff.md`](./docs/component-diff.md) for the artifact layout,
 threshold policy, and fixture contribution rules.
 
+## LuaTeX INITEX checks
+
+Run two small synthetic jobs locally with installed LuaTeX, Computer Modern
+(`cmr10`), Poppler (`pdfinfo`, `pdftoppm`, `pdftotext`) and Python 3.11+.
+The jobs need no format files, paper sources or downloads. From this checkout
+with a sibling latexd checkout, build the optional native LuaTeX profile and run
+
+```bash
+cargo build --locked --manifest-path ../latexd/Cargo.toml -p tex-engine --features luatex --example texrun
+python3 scripts/run_luatex_checks.py --texrun ../latexd/target/debug/examples/texrun
+```
+
+Pass `--luatex /path/to/luatex` to select a reference installation and
+`--timeout 60` to override the 30-second limit per typesetting run. If texrun
+cannot discover the installation, set `TEXMFROOTS` to its TeX tree paths.
+Lua reads the values of a TeX macro and a count register to compute a product
+in the first job. The second job uses a Lua variable across two pages.
+Each run must exit successfully and produce the
+expected immediate writes, Lua log markers, page count and per-page PDF text.
+The check rejects blank pages and compares page size and ink at 50 DPI with
+the engine suite's one-pixel tolerance. Temporary outputs are discarded.
+These checks cover INITEX primitives only and do not exercise LuaLaTeX formats.
+
 ## Renderer benchmark
 
 [`corpus/render-benchmarks-cc0.json`](./corpus/render-benchmarks-cc0.json)
