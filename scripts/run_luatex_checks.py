@@ -199,6 +199,37 @@ CASES = (
 )
 
 
+SCANNERS = Case(
+    "scanners",
+    r"""\countdef\total=17
+\dimendef\offset=18
+\total=5 \offset=2pt
+\def\space{ }
+\def\word{Score}
+\def\factor{7}
+\directlua{
+  lua.get_functions_table()[27]=function()
+    local miss=token.scan_keyword("length")
+    local hit=token.scan_keyword("label")
+    local label=token.scan_string()
+    local factor=token.scan_int()
+    texio.write_nl("LUA-CHECK["..tostring(miss)..","..tostring(hit)..","..label..","..factor.."]")
+    tex.setcount("global","total",tex.count["total"]*factor)
+    tex.dimen["offset"]=tex.getdimen("offset")+65536
+    tex.sprint(label)
+  end
+}
+\luadef\readargs=27
+{\edef\caption{\readargs LaBeL{\word}+\factor}
+\directlua{texio.write_nl("LUA-CHECK["..tex.getcount("total")..","..tex.dimen["offset"].."]")}
+\immediate\write1{\caption\space\the\total, \the\offset}
+\shipout\hbox{\caption\space\the\total, \the\offset}}
+\directlua{texio.write_nl("LUA-CHECK["..tex.count["total"]..","..tex.getdimen("offset").."]")}
+""",
+    ("Score 35, 3.0pt",), ("false,true,Score,7", "35,196608", "35,131072"),
+)
+
+
 MODULES = Case(
     "modules",
     r"""\edef\first{\directlua{
@@ -384,6 +415,7 @@ def main() -> int:
     parser.add_argument("--luatex-format", action="store_true", help="also build and restore the installed luatex.ini")
     parser.add_argument("--ltluatex", action="store_true", help="load the LaTeX base module over luatex.ini")
     parser.add_argument("--modules", action="store_true", help="also load and reuse local Lua modules")
+    parser.add_argument("--scanners", action="store_true", help="also scan TeX arguments from a Lua function")
     parser.add_argument("--timeout", type=int, default=30, help="seconds per engine invocation")
     args = parser.parse_args()
     reference = shutil.which(args.luatex)
@@ -405,6 +437,8 @@ def main() -> int:
     cases = (*CASES, PLAIN) if args.plain else CASES
     if args.modules:
         cases = (*cases, MODULES)
+    if args.scanners:
+        cases = (*cases, SCANNERS)
     if args.luatex_format:
         cases = (*cases, LUATEX_FORMAT)
     if args.ltluatex:

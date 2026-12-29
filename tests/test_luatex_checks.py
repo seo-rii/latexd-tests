@@ -52,6 +52,44 @@ class LuaTeXChecks(unittest.TestCase):
     def test_two_matching_pages(self):
         self.assertEqual(self.compare(), (0, ""))
 
+    def test_scanners_check_argument_order_and_named_register_scope(self):
+        argv = ["check", "--scanners", "--texrun", sys.executable, "--luatex", sys.executable]
+        expected = b"LUA-CHECK[false,true,Score,7]\nLUA-CHECK[35,196608]\nLUA-CHECK[35,131072]\n"
+        for log in (
+            expected, expected.replace(b"false,true", b"false,false"),
+            expected.replace(b"Score,7", b"Score,0"), expected.replace(b"35,131072", b"5,196608"),
+        ):
+            sides = []
+
+            def call(command, directory, timeout):
+                sides.append(directory.name)
+                source = (directory / command[-1]).read_text(encoding="utf-8")
+                self.assertIn(r"\luadef\readargs=27", source)
+                self.assertIn(r"\readargs LaBeL{\word}+\factor", source)
+                self.assertIn('token.scan_keyword("length")', source)
+                self.assertIn('token.scan_keyword("label")', source)
+                self.assertIn("token.scan_string()", source)
+                self.assertIn("token.scan_int()", source)
+                (directory / "check.log").write_bytes(log)
+                (directory / "result.txt").write_bytes(b"Score 35, 3.0pt\n")
+                (directory / "check.pdf").write_bytes(b"page")
+                return 0, 0, b""
+
+            stderr = io.StringIO()
+            with (
+                self.subTest(log=log),
+                patch.object(sys, "argv", argv),
+                patch.object(checks, "CASES", ()),
+                patch.object(checks, "call", call),
+                patch.object(checks, "pictures", return_value=[INK]),
+                patch.object(checks, "decode", return_value=b"Score 35, 3.0pt\f"),
+                redirect_stdout(io.StringIO()), redirect_stderr(stderr),
+            ):
+                self.assertEqual(checks.main(), int(log != expected), stderr.getvalue())
+                self.assertEqual(sides, ["reference", "engine"])
+                if log != expected:
+                    self.assertIn("expected log markers", stderr.getvalue())
+
     def test_modules_are_local_to_each_engine_and_only_loaded_once(self):
         expected = b"LUA-CHECK[nested]\nLUA-CHECK[helper]\nLUA-CHECK[shared 21]\n"
         for log in (expected, b"LUA-CHECK[nested]\n" + expected, expected.replace(b"21", b"20")):

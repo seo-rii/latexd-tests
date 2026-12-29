@@ -572,6 +572,13 @@ Lua log markers, page count and per-page PDF text.
 The check rejects blank pages and compares page size and ink at 50 DPI with
 the engine suite's one-pixel tolerance. Temporary outputs are discarded.
 
+Add `--scanners` to call a Lua function during `\edef`. A failed
+`token.scan_keyword` must leave the input available for a second,
+case-insensitive match. The function then expands a braced label with
+`token.scan_string` and a signed integer with `token.scan_int`. It updates
+a global count and a local dimension by name. The check compares their
+values inside and outside the group and verifies the rendered label.
+
 Add `--modules` to create `helper.lua` and `localpkg/nested.lua` in each engine's
 working directory. A two-page job loads the second module through the first,
 then calls `require` again on both names after the first shipout. It checks
