@@ -256,33 +256,62 @@ class LuaTeXChecks(unittest.TestCase):
                 if problem == "partial":
                     self.assertIn("! Lua error", stderr.getvalue())
 
-    def test_lualatex_format_dumps_the_same_kernel_in_isolated_directories(self):
+    def test_lualatex_format_reloads_each_local_kernel_in_a_fresh_process(self):
         argv = ["check", "--texrun", sys.executable, "--luatex", sys.executable,
                 "--luahbtex", sys.executable, "--lualatex-format"]
-        for issue in ("", "missing", "empty", "timeout", "error", "history", "wrong_kernel",
-                      "no_l3", "no_dump", "pages", "pdf", "dvi"):
+        dump_issues = ("missing", "empty", "timeout", "error", "history", "no_l3", "no_dump", "pages", "pdf", "dvi")
+        for issue in ("", *dump_issues, "wrong_kernel", "boot_exit", "boot_history", "boot_error",
+                      "boot_date", "boot_answer", "boot_duplicate", "boot_pdf", "boot_no_log"):
             jobs = []
+            restored = []
 
             def call(command, directory, timeout):
+                self.assertEqual(timeout, 600)
+                problem = issue if directory.name == "engine" else ""
+                date = "2024-11-01" if problem == "wrong_kernel" else "2023-11-01"
+                fmt = directory / "lualatex.fmt"
+                if command[-1] == "boot.tex":
+                    self.assertEqual(fmt.read_bytes(), directory.name.encode())
+                    self.assertEqual((directory / "boot.tex").read_text(encoding="ascii"), checks.LUALATEX_BOOT)
+                    if directory.name == "reference":
+                        self.assertEqual(command[1:-1], ["--fmt=./lualatex.fmt", "--progname=lualatex",
+                                                         "--no-shell-escape", "--interaction=nonstopmode",
+                                                         "--halt-on-error"])
+                    else:
+                        self.assertEqual(command[1:-1], ["--fmt", "lualatex.fmt", "--epoch", checks.EPOCH, "--"])
+                    restored.append(directory.name)
+                    if problem == "boot_exit":
+                        return 1, 0, b""
+                    if problem == "boot_date":
+                        date = "2022-01-01"
+                    log = "Font Warning: defaults substituted\n"
+                    log += f"input. LUA-CHECK[LaTeX {date[:7]}\n{date[7:]}]\nLUA-CHECK[answer 42])\n"
+                    if problem == "boot_answer":
+                        log = log.replace("42", "41")
+                    if problem == "boot_error":
+                        log += "! Lua error\n"
+                    if problem == "boot_duplicate":
+                        log += "LUA-CHECK[answer 42]\n"
+                    if problem == "boot_pdf":
+                        (directory / "boot.pdf").write_bytes(b"page")
+                    if problem != "boot_no_log":
+                        (directory / "boot.log").write_text(log + "No pages of output.", encoding="ascii")
+                    return 0, 0, b"history 1\n" if problem == "boot_history" else b"history 0\n"
+
                 jobs.append(directory.name)
                 self.assertFalse(list(directory.iterdir()))
-                self.assertEqual(timeout, 600)
                 self.assertEqual(command[-1], "lualatex.ini")
                 if directory.name == "reference":
                     self.assertEqual(command[1:-1], ["--ini", "--progname=lualatex", "--no-shell-escape",
                                                      "--interaction=nonstopmode", "--halt-on-error"])
-                    problem = ""
                 else:
                     self.assertEqual(command[1:-1], ["--ini", "--program", "luatex", "--lua-bare",
                                                      "--epoch", checks.EPOCH, "--"])
-                    problem = issue
                 if problem == "timeout":
                     return None, timeout, b""
                 if problem != "missing":
-                    (directory / "lualatex.fmt").write_bytes(b"" if problem == "empty" else b"format")
-                log = "LaTeX2e <2023-11-01>\nL3 programming layer\nBeginning to dump on file lualatex.fmt\n"
-                if problem == "wrong_kernel":
-                    log = log.replace("2023", "2024")
+                    fmt.write_bytes(b"" if problem == "empty" else directory.name.encode())
+                log = f"LaTeX2e <{date}>\nL3 programming layer\nBeginning to dump on file lualatex.fmt\n"
                 if problem == "error":
                     log += "! Lua error\n"
                 if problem == "no_l3":
@@ -306,6 +335,7 @@ class LuaTeXChecks(unittest.TestCase):
             ):
                 self.assertEqual(checks.main(), int(bool(issue)), errors.getvalue())
                 self.assertEqual(jobs, ["reference", "engine"])
+                self.assertEqual(restored, ["reference"] if issue in dump_issues else jobs)
                 if issue:
                     self.assertIn("lualatex-format", errors.getvalue())
 

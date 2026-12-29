@@ -557,7 +557,7 @@ Add `--dvi` to compare a one-page DVI file byte for byte, including its
 engine label and the date set by the test environment.
 Pass `--luatex /path/to/luatex` to select a reference installation and
 `--timeout 60` to override the per-invocation limit (30 seconds by default,
-600 for `lualatex.ini`). If texrun
+600 for the LuaLaTeX build and reload). If texrun
 cannot discover the installation, set `TEXMFROOTS` to its TeX tree paths.
 
 The jobs exercise macro expansion and integer arithmetic, Lua state across
@@ -623,9 +623,11 @@ the LuaLaTeX format build.
 Use `--lualatex-format` to build the installed `lualatex.ini` in two empty
 directories with LuaHBTeX and texrun. Select the reference binary with
 `--luahbtex /path/to/luahbtex`. The test requires matching LaTeX kernel
-dates, the L3 programming layer, nonempty format files, a spotless texrun
-history and no pages. It covers the dump only. It does not reload LuaLaTeX
-or typeset a document with that format.
+dates, the L3 programming layer and nonempty format files. Each engine then
+loads its own local format in a fresh process. The restored kernel must
+report the same `\fmtversion`, and Lua must compute 42. Both steps require
+a spotless texrun history and no pages. Font fallback warnings are allowed.
+This test covers startup through `\@@end` without loading a document class.
 
 ## Renderer benchmark
 
