@@ -631,6 +631,83 @@ class LuaTeXChecks(unittest.TestCase):
                 else:
                     self.assertIn("luaotfload: matched", out.getvalue())
 
+    def test_luaotfload_startup_in_restored_kernel_is_separate_from_articles(self):
+        argv = ["check", "--texrun", sys.executable, "--luatex", sys.executable, "--luahbtex", sys.executable,
+                "--lualatex-format", "--luaotfload", "--timeout", "73"]
+        callbacks = ("pre_linebreak_filter", "hpack_filter", "glyph_stream_provider", "define_font")
+        markers = ["fonts table table table", *(f"{name} function" for name in callbacks),
+                   "file lmroman10-regular.otf node"]
+
+        def boot(init, restore, directory, timeout, *, engine):
+            directory.mkdir()
+            (directory / "lualatex.fmt").write_bytes(directory.name.encode())
+            return "2023-11-01"
+
+        for issue in ("", "reference", "engine", "timeout", "history", "tables", "duplicate",
+                      "wrong", "page", "error", *callbacks):
+            jobs = []
+
+            def call(command, directory, timeout):
+                side = directory.name
+                jobs.append(side)
+                self.assertEqual(timeout, 73)
+                self.assertEqual((directory / "lualatex.fmt").read_bytes(), side.encode())
+                self.assertEqual(command[-1], "fontboot.tex")
+                if side == "engine":
+                    self.assertEqual(command[1:-1], ["--fmt", "lualatex.fmt", "--epoch", checks.EPOCH,
+                                                     "--lua-large-modules", "--"])
+                else:
+                    self.assertIn("--fmt=./lualatex.fmt", command)
+                    self.assertNotIn("--lua-large-modules", command)
+                source = (directory / "fontboot.tex").read_text(encoding="ascii")
+                self.assertNotIn("require(", source)
+                self.assertNotIn("documentclass", source)
+                self.assertIn("callback.find(n)", source)
+                self.assertIn("lpeg.match(luaotfload.parsers.font_request", source)
+                for name in callbacks:
+                    self.assertIn(f'"{name}"', source)
+                events = markers.copy()
+                if side == "engine":
+                    if issue == "timeout":
+                        return None, timeout, b""
+                    if issue in callbacks:
+                        events[events.index(f"{issue} function")] = f"{issue} nil"
+                    if issue == "tables":
+                        events[0] = "fonts nil table table"
+                    if issue == "wrong":
+                        events[-1] = "file lmroman10-regular.otf harf"
+                    if issue == "duplicate":
+                        events.append(events[-1])
+                    if issue == "page":
+                        (directory / "fontboot.pdf").write_bytes(b"page")
+                log = "".join(f"LUA-CHECK[{event}]\n" for event in events)
+                if side == "engine" and issue == "error":
+                    log += "! Lua error\n"
+                (directory / "fontboot.log").write_text(log + "No pages of output.", encoding="ascii")
+                return int(issue == side), 0, b"history 1\n" if issue == "history" else b"history 0\n"
+
+            out, err = io.StringIO(), io.StringIO()
+            with (
+                self.subTest(issue=issue),
+                patch.object(sys, "argv", argv),
+                patch.object(checks, "CASES", ()),
+                patch.object(checks, "call", call),
+                patch.object(checks, "luaotfload_requests") as requests,
+                patch.object(checks, "lualatex_format", boot),
+                patch.object(checks, "lualatex_article", return_value=INK) as article,
+                patch.object(checks, "lualatex_twopage", return_value=(b"aux", [INK, INK])),
+                redirect_stdout(out), redirect_stderr(err),
+            ):
+                self.assertEqual(checks.main(), int(bool(issue)), err.getvalue())
+                self.assertEqual(jobs, ["reference", "engine"])
+                self.assertEqual(requests.call_count, 2)
+                self.assertEqual(article.call_count, 2)
+                for args, _ in article.call_args_list:
+                    self.assertNotIn("--lua-large-modules", args[0])
+                self.assertEqual("luaotfload: matched restored" in out.getvalue(), not issue)
+                if issue:
+                    self.assertIn("luaotfload startup (", err.getvalue())
+
     def test_deferred_lua_reads_each_shipouts_registers(self):
         expected = b"LUA-CHECK[copy 1 9]\nLUA-CHECK[copy 2 13]\nLUA-CHECK[total 2]\n"
         for log in (expected, expected.replace(b"1 9", b"1 3"), expected.replace(b"2 13", b"2 9"),

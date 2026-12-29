@@ -665,14 +665,14 @@ final `twopage.aux` bytes. The checker compares both rendered pages and
 their text, including an equation and the page numbers. It allows spacing
 differences around extracted superscripts.
 
-### Installed luaotfload request parser
+### Installed luaotfload request parser and startup
 
 ```sh
 python3 scripts/run_luatex_checks.py --texrun ../latexd/target/debug/examples/texrun --luaotfload
 ```
 
 With TeX Live 2023's `luaotfload`, `lualibs` and `lua-uni-case` installed, this adds a separate
-INITEX job to the default checks. Only the extra texrun process receives
+INITEX job to the default checks. The extra texrun process receives
 `--lua-large-modules`. Both engines must load the installed Lua modules and
 match three requests using the package's LPeg grammar. The checker verifies
 the file lookup with node mode, Latin script and ligatures, a family name
@@ -681,8 +681,17 @@ case-folding module normalizes the family name and Greek sigma forms. Both jobs
 must report all three results in order and produce no pages. The texrun
 job must also report history zero.
 
-This tests parsing in isolation. It skips `luaotfload.main()`, font database
-initialization and typesetting. Use `--opentype` for the rendered article.
+Combine `--luaotfload` with `--lualatex-format` or `--opentype` to also check
+the installed package's startup during a fresh format restore. Each side
+must expose the font and parser tables, register `pre_linebreak_filter`,
+`hpack_filter`, `glyph_stream_provider` and `define_font`, and parse a file
+request in node mode. The probe depends on the kernel to initialize the
+package. It produces no pages and requires texrun history zero.
+
+The extra texrun restore uses `--lua-large-modules`. The regular article
+jobs keep their original settings. The startup check covers callback
+registration only. It does not test font database creation or typesetting
+through those callbacks. Use `--opentype` for the native rendering check.
 
 ### OpenType in LuaLaTeX
 

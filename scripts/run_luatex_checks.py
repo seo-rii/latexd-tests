@@ -457,6 +457,21 @@ LUALATEX_BOOT = r"""\makeatletter
 """
 
 
+# Probe the format's own startup hooks without requiring the package in
+# the test body or typesetting an article through its font callbacks.
+LUAOTFLOAD_BOOT = r"""\makeatletter
+\directlua{
+  texio.write_nl("LUA-CHECK[fonts "..type(fonts).." "..type(luaotfload).." "..type(luaotfload.parsers).."]")
+  for _,n in ipairs({"pre_linebreak_filter","hpack_filter","glyph_stream_provider","define_font"}) do
+    texio.write_nl("LUA-CHECK["..n.." "..type(callback.find(n)).."]")
+  end
+  local r=lpeg.match(luaotfload.parsers.font_request,"file:lmroman10-regular.otf:mode=node;script=latn;+liga")
+  texio.write_nl("LUA-CHECK["..r.lookup.." "..r.name.." "..r.features.mode.."]")
+}
+\@@end
+"""
+
+
 LUALATEX_ARTICLE = r"""\documentclass{article}
 \begin{document}
 \directlua{texio.write_nl("LUA-CHECK[article 42]")}
@@ -506,6 +521,22 @@ def luaotfload_requests(init: list[str], directory: Path, timeout: int, *, engin
     expected = ["file lmroman10-regular.otf node latn true", "name Latin Modern Roman harf", "path demo.otf true"]
     if markers != expected:
         raise RuntimeError(f"expected luaotfload requests {expected}, got {markers}")
+
+
+def luaotfload_boot(restore: list[str], directory: Path, timeout: int, *, engine: bool) -> None:
+    command = restore.copy()
+    if engine:
+        command.insert(command.index("--"), "--lua-large-modules")
+    (directory / "fontboot.tex").write_text(LUAOTFLOAD_BOOT, encoding="ascii")
+    output = run_tex(command, directory, "fontboot.tex", timeout)
+    log = lualatex_log(directory / "fontboot.log", output, engine=engine)
+    markers = re.findall(r"^LUA-CHECK\[([^\]\n]*)\]", log, re.MULTILINE)
+    expected = [
+        "fonts table table table", "pre_linebreak_filter function", "hpack_filter function",
+        "glyph_stream_provider function", "define_font function", "file lmroman10-regular.otf node",
+    ]
+    if markers != expected:
+        raise RuntimeError(f"expected luaotfload startup {expected}, got {markers}")
 
 
 def lualatex_format(
@@ -701,7 +732,8 @@ def main() -> int:
     parser.add_argument("--luahbtex", default="luahbtex", help="reference executable for --lualatex-format")
     parser.add_argument("--ltluatex", action="store_true", help="load the LaTeX base module over luatex.ini")
     parser.add_argument("--expl3", action="store_true", help="run an installed expl3 Lua command on plain TeX")
-    parser.add_argument("--luaotfload", action="store_true", help="check installed luaotfload request parsing in INITEX")
+    parser.add_argument("--luaotfload", action="store_true",
+                        help="check installed request parsing in INITEX and startup with --lualatex-format")
     parser.add_argument("--bare", action="store_true", help="let INITEX inputs enable their own extension commands")
     parser.add_argument("--modules", action="store_true", help="also load and reuse local Lua modules")
     parser.add_argument("--scanners", action="store_true", help="also scan TeX arguments from a Lua function")
@@ -801,6 +833,7 @@ def main() -> int:
         }
         with tempfile.TemporaryDirectory(prefix="lualatex-") as tmp:
             releases = {}
+            font_boots = set()
             articles = {}
             auxiliary = {}
             twopage = {}
@@ -810,6 +843,13 @@ def main() -> int:
                 timeout = args.timeout or 600
                 try:
                     releases[side] = lualatex_format(init, restore, directory, timeout, engine=side == "engine")
+                    if args.luaotfload:
+                        try:
+                            luaotfload_boot(restore, directory, timeout, engine=side == "engine")
+                            font_boots.add(side)
+                        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                            print(f"luaotfload startup ({side}): {error}", file=sys.stderr)
+                            failed = True
                     articles[side] = lualatex_article(restore, directory, timeout, engine=side == "engine")
                     if args.opentype:
                         opentype[side] = lualatex_opentype(restore, directory, timeout, engine=side == "engine")
@@ -819,6 +859,8 @@ def main() -> int:
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
                     print(f"lualatex-format ({side}): {error}", file=sys.stderr)
                     failed = True
+            if len(font_boots) == 2:
+                print("luaotfload: matched restored kernel startup, four font callbacks and file request")
             if len(opentype) == 2:
                 if same_picture(opentype["reference"], opentype["engine"]):
                     print("opentype: matched file and name requests, Unicode text, embedded design and page ink")
