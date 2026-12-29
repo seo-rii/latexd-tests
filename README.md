@@ -554,15 +554,16 @@ The harness runs the viewer's TypeScript interpreter before invoking `mf`
 in a new directory for each program and resolution. The TFM files must
 match byte for byte. `pkcheck` compares the decoded PK with the glyphs
 from the reference GF. Seven programs cover fills, erasing, pens, loops,
-dimensions, cubic contours with explicit controls and two smooth arches
-with automatic controls and a straight closing edge. At four resolutions
-they yield 28 fonts and 128 glyphs. `--slopes` adds 128 small triangles
-per resolution for a total of 32 fonts and 640 glyphs. Arbitrary slopes
-and curved pen strokes can still differ from METAFONT.
+dimensions and cubic contours with explicit or automatic control points.
+The automatic cases include two arches closed by a straight edge and
+two smooth cycles. At four resolutions the programs yield 28 fonts and
+136 glyphs. `--slopes` adds 128 small triangles per resolution for a total
+of 32 fonts and 648 glyphs. Other slopes, curved fills and pen strokes
+can still produce pixel differences from METAFONT.
 
 ## LuaTeX INITEX checks
 
-Run seven small synthetic jobs locally with installed LuaTeX, Computer Modern
+Run eight small synthetic jobs locally with installed LuaTeX, Computer Modern
 (`cmr10`), Poppler (`pdfinfo`, `pdftoppm`, `pdftotext`) and Python 3.11+.
 The jobs need no format files, paper sources or downloads. From this checkout
 with a sibling latexd checkout, build the optional native LuaTeX profile and run
@@ -585,7 +586,10 @@ places glyphs in the current font with explicit kern, glue and penalty nodes.
 Another calls a registered Lua function in an expanded definition and verifies
 that terminal-only output stays out of the log while a Korean marker appears
 there intact. A protected Lua command and a copied box test that deferred
-code reads the register values at each shipout. The final job checks page
+code reads the register values at each shipout. The horizontal packing
+filter removes a one-point kern before the box width is measured. The
+paragraph filter forces a break at a penalty and the document must report
+two lines. The final job checks page
 and end-of-run callbacks.
 Each run must exit successfully and produce the expected immediate writes,
 Lua log markers, page count and per-page PDF text.

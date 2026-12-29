@@ -100,13 +100,19 @@ beginchar("D",8pt#,7pt#,2pt#);
 endchar;
 end
 """),
-    "smooth": (2, """mode_setup;
+    "smooth": (4, """mode_setup;
 font_size 10pt#;
 beginchar("A",8pt#,7pt#,2pt#);
   fill origin..(4,4)..(8,0)--cycle;
 endchar;
 beginchar("B",8pt#,7pt#,2pt#);
   fill origin..(4,6)..(8,0)--cycle;
+endchar;
+beginchar("C",8pt#,7pt#,2pt#);
+  fill origin..(4,4)..(8,0)..(4,-4)..cycle;
+endchar;
+beginchar("D",8pt#,7pt#,2pt#);
+  fill origin..(4,6)..(8,0)..(4,-6)..cycle;
 endchar;
 end
 """),
