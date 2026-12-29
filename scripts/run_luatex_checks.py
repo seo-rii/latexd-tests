@@ -434,6 +434,7 @@ def main() -> int:
     parser.add_argument("--luatex-format", action="store_true", help="also build and restore the installed luatex.ini")
     parser.add_argument("--ltluatex", action="store_true", help="load the LaTeX base module over luatex.ini")
     parser.add_argument("--expl3", action="store_true", help="run an installed expl3 Lua command on plain TeX")
+    parser.add_argument("--bare", action="store_true", help="let INITEX inputs enable their own extension commands")
     parser.add_argument("--modules", action="store_true", help="also load and reuse local Lua modules")
     parser.add_argument("--scanners", action="store_true", help="also scan TeX arguments from a Lua function")
     parser.add_argument("--timeout", type=int, default=30, help="seconds per engine invocation")
@@ -453,6 +454,8 @@ def main() -> int:
             lambda name: [texrun, "--fmt", name, "--epoch", EPOCH],
         ),
     }
+    if args.bare:
+        commands["engine"][0].append("--lua-bare")
     failed = False
     cases = (*CASES, PLAIN) if args.plain else CASES
     if args.modules:

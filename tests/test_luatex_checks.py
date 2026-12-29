@@ -187,7 +187,7 @@ class LuaTeXChecks(unittest.TestCase):
                 self.assertIn("(engine)", errors)
 
     def test_installed_format_requires_a_fresh_dump_and_resolved_plain_macros(self):
-        argv = ["check", "--luatex-format", "--texrun", sys.executable, "--luatex", sys.executable]
+        argv = ["check", "--luatex-format", "--bare", "--texrun", sys.executable, "--luatex", sys.executable]
         for problem in ("", "missing", "empty", "partial", "marker"):
             restored = []
 
@@ -200,9 +200,11 @@ class LuaTeXChecks(unittest.TestCase):
                     if side == "reference":
                         self.assertIn("-ini", command)
                         self.assertIn("-progname=luatex", command)
+                        self.assertNotIn("--lua-bare", command)
                         self.assertIn("-no-shell-escape", command)
                     else:
                         self.assertEqual(command[1:4], ["--program", "luatex", "--ini"])
+                        self.assertIn("--lua-bare", command)
                     if problem != "missing":
                         fmt.write_bytes(b"" if problem == "empty" else side.encode())
                     if problem == "partial":
@@ -217,6 +219,7 @@ class LuaTeXChecks(unittest.TestCase):
                     self.assertIn("-fmt=./luatex.fmt", command)
                 else:
                     self.assertEqual(command[1:3], ["--fmt", "luatex.fmt"])
+                self.assertNotIn("--lua-bare", command)
                 self.assertEqual(fmt.read_bytes(), side.encode())
                 source = (directory / "check.tex").read_text(encoding="utf-8")
                 self.assertIn(r"\newcount\answer", source)

@@ -591,6 +591,10 @@ fresh process. The check verifies that the TeX macro and count register survive
 the round trip, the Lua global is unset, and both engines render the same
 one-page result.
 
+Use `--bare` to start texrun with `--lua-bare` on INITEX jobs. The document
+or distribution format must enable its own extended primitives. The switch
+does not affect the reference program or jobs restored from a dump.
+
 Add `--luatex-format` to exercise the distribution's `luatex.ini` with its
 Lua modules and generated language data (`language.dat.lua`). In separate
 empty directories, each engine builds `luatex.fmt` and starts a new process
