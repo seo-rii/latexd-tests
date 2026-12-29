@@ -54,9 +54,9 @@ class LuaTeXChecks(unittest.TestCase):
 
     def test_scanners_check_argument_order_and_named_register_scope(self):
         argv = ["check", "--scanners", "--texrun", sys.executable, "--luatex", sys.executable]
-        expected = b"LUA-CHECK[false,true,Score,7]\nLUA-CHECK[35,196608]\nLUA-CHECK[35,131072]\n"
+        expected = b"LUA-CHECK[pushed 37X]\nLUA-CHECK[false,true,Score,7]\nLUA-CHECK[35,196608]\nLUA-CHECK[35,131072]\n"
         for log in (
-            expected, expected.replace(b"false,true", b"false,false"),
+            expected, expected.replace(b"37X", b"73X"), expected.replace(b"false,true", b"false,false"),
             expected.replace(b"Score,7", b"Score,0"), expected.replace(b"35,131072", b"5,196608"),
         ):
             sides = []
@@ -69,6 +69,8 @@ class LuaTeXChecks(unittest.TestCase):
                 self.assertIn('token.scan_keyword("length")', source)
                 self.assertIn('token.scan_keyword("label")', source)
                 self.assertIn("token.scan_string()", source)
+                self.assertIn('token.put_next(token.create("drop"))', source)
+                self.assertIn('token.scan_token().csname=="relax"', source)
                 self.assertIn("token.scan_int()", source)
                 (directory / "check.log").write_bytes(log)
                 (directory / "result.txt").write_bytes(b"Score 35, 3.0pt\n")

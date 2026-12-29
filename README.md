@@ -578,6 +578,8 @@ case-insensitive match. The function then expands a braced label with
 `token.scan_string` and a signed integer with `token.scan_int`. It updates
 a global count and a local dimension by name. The check compares their
 values inside and outside the group and verifies the rendered label.
+A second definition checks that `token.scan_token` and `token.scan_int`
+consume earlier `token.put_next` batches during the same Lua call.
 
 Add `--modules` to create `helper.lua` and `localpkg/nested.lua` in each engine's
 working directory. A two-page job loads the second module through the first,

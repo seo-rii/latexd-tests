@@ -201,7 +201,18 @@ CASES = (
 
 SCANNERS = Case(
     "scanners",
-    r"""\countdef\total=17
+    r"""\catcode35=6
+\def\drop#1{}
+\edef\pushed{\directlua{
+  token.put_next(token.create("drop"))
+  token.put_next({token.create("expandafter"),token.create("relax")})
+  assert(token.scan_token().csname=="relax")
+  token.put_next(token.new(55,12))
+  token.put_next(token.new(51,12))
+  tex.sprint(token.scan_int())
+}{ignored}X}
+\directlua{texio.write_nl("LUA-CHECK[pushed \pushed]")}
+\countdef\total=17
 \dimendef\offset=18
 \total=5 \offset=2pt
 \def\space{ }
@@ -226,7 +237,7 @@ SCANNERS = Case(
 \shipout\hbox{\caption\space\the\total, \the\offset}}
 \directlua{texio.write_nl("LUA-CHECK["..tex.count["total"]..","..tex.getdimen("offset").."]")}
 """,
-    ("Score 35, 3.0pt",), ("false,true,Score,7", "35,196608", "35,131072"),
+    ("Score 35, 3.0pt",), ("pushed 37X", "false,true,Score,7", "35,196608", "35,131072"),
 )
 
 
