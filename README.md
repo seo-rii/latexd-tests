@@ -378,6 +378,31 @@ python3 scripts/run_browser_suite.py --tier full --case 1412.6980 \
   --output artifacts/wrapper-edits.json
 ```
 
+### Local Chromium recheck on latexd 4985da52
+
+After support for multiple bibliography files landed, the browser-only
+build of `4985da5243b7fa0951d19c561ae78590052a855e` passed the full tier
+and the independent retry with the suite at `fb8ba40`. The Chromium
+version, viewport, WASI digest and checks were the same as below. The
+new viewer digest was
+`d9cec866e1feb8ca9b33de7da34b59a46042a9cc4986a569090a5792b43b08e8`.
+
+| Check | Previous failures | Full development tier |
+| --- | ---: | ---: |
+| Automatic import and PDF export | 29/29 | 100/100 |
+| Visible edits | 58/58 | 200/200 |
+| Page sizes matching the downloaded PDF | 2,026/2,026 | 4,160/4,160 |
+| Sampled pages displaying content | 87/87 | 300/300 |
+| Compiler diagnostics | 122,430 in 29 projects | 223,513 in 99 projects |
+| Edit to visible, median | 2,234.1 ms | 1,606.7 ms |
+| Edit to visible, p95 | 29,032.9 ms | 11,136.3 ms |
+
+All 29 initial results agreed between the independent and full runs.
+No uncaught page errors occurred. The maximum page size difference was
+0.000015 pt. The 10-edit `1412.6980v9` trial passed all 160 preview and
+160 export checks, with a median of 363.3 ms and p95 of 459.9 ms.
+Timings include concurrent work on the same host.
+
 ### Local Chromium recheck on latexd 3207330d
 
 The browser-only build of `3207330da1903d0d0f8765d3d38ede373a5f9814`
