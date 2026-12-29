@@ -415,6 +415,9 @@ LUAOTFLOAD = r"""\catcode123=1
   texio.write_nl("LUA-CHECK["..r.lookup.." "..r.name.." "..r.features.mode.." "..r.features.script.." "..tostring(r.features.liga).."]")
   r=lpeg.match(p,"name:Latin Modern Roman:mode=harf")
   assert(r.lookup=="name" and r.name=="Latin Modern Roman" and r.features.mode=="harf")
+  local fold=require("lua-uni-case").casefold
+  assert(fold(r.name)=="latin modern roman")
+  assert(fold(utf8.char(931,972,962))==utf8.char(963,972,963))
   texio.write_nl("LUA-CHECK["..r.lookup.." "..r.name.." "..r.features.mode.."]")
   r=lpeg.match(p,"[demo.otf]:+kern")
   assert(r.lookup=="path" and r.name=="demo.otf" and r.features.kern==true)

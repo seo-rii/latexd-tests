@@ -587,10 +587,12 @@ class LuaTeXChecks(unittest.TestCase):
                     self.assertEqual(command[1:4], ["--program", "luatex", "--ini"])
                     self.assertEqual(command.count("--lua-large-modules"), 1)
                 source = (directory / "requests.tex").read_text(encoding="ascii")
-                for package in ("luaotfload", "luaotfload-main", "lualibs", "luaotfload-parsers"):
+                for package in ("luaotfload", "luaotfload-main", "lualibs", "luaotfload-parsers", "lua-uni-case"):
                     self.assertIn(f'require("{package}")', source)
                 self.assertIn('require("luaotfload-parsers")()', source)
                 self.assertIn("luaotfload.parsers.font_request", source)
+                self.assertIn('fold(r.name)=="latin modern roman"', source)
+                self.assertIn("utf8.char(963,972,963)", source)
                 self.assertNotIn("luaotfload.main(", source)
                 self.assertNotIn("package.loaded", source)
                 for request in ("file:lmroman10-regular.otf:mode=node;script=latn;+liga",
