@@ -105,6 +105,16 @@ include runs without a PDF. The earlier table used an older harness, a different
 installation and earlier binaries. The totals alone cannot attribute differences
 to any one change.
 
+### Follow-up runs
+
+The paired check at latexd commit `8a8f37a65cc058eaa49f9c0eb3fb1d784f8e03f3`
+reproduced the counts in both columns. The development corpus alone was
+run again at `e475df55b5b7a0c9119f8b65bdf1ed772608a0e0`. The 88 comparisons
+still covered 2,881 pages with zero differing pages and all 279 edits
+agreed with clean runs. Transcript and auxiliary file matches remained
+at 80 and 89. Both checks used the same suite revision and settings as
+the table. No holdout result is attributed to the later build.
+
 ## Earlier results of December 2026
 
 These measurements predate the completeness checks above. They used three
