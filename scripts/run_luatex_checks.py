@@ -171,6 +171,44 @@ CASES = (
         ("Slot 7", "Slot 7"), ("copy 1 9", "copy 2 13", "total 2"),
     ),
     Case(
+        "filters",
+        r"""\setbox0=\hbox{AB}
+\directlua{
+  callback.register("hpack_filter",function(head,group,size,packing,direction)
+    assert(group=="hbox" and packing=="additional" and direction=="TLT")
+    local k=head.next
+    assert(head.char==65 and k.next.char==66 and k.id==node.id("kern"))
+    assert(k.subtype==1 and k.kern==65536)
+    k.kern=0
+    texio.write_nl("LUA-CHECK[kern removed]")
+    return head
+  end)
+}
+\setbox1=\hbox{A\kern1pt B}
+\ifdim\wd0=\wd1\else\errmessage{kern change missing}\fi
+\directlua{
+  callback.register("hpack_filter",nil)
+  callback.register("pre_linebreak_filter",function(head,group)
+    assert(group=="" and head.id==node.id("local_par"))
+    for p in node.traverse_id(node.id("penalty"),head) do
+      if p.penalty==123 then
+        p.penalty=-10000
+        texio.write_nl("LUA-CHECK[forced break]")
+      end
+    end
+    return head
+  end)
+}
+\hsize=60pt \rightskip=0pt plus 1fil \parfillskip=0pt plus 1fil
+\setbox2=\vbox{\noindent A\penalty123 B\par\global\count5=\prevgraf}
+\directlua{texio.write_nl("LUA-CHECK[lines "..tex.count[5].."]")}
+\immediate\write1{AB}
+\shipout\box1
+""",
+        ("AB",),
+        ("kern removed", "forced break", "lines 2"),
+    ),
+    Case(
         "callbacks",
         r"""\directlua{
   local n=0

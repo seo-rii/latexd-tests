@@ -642,6 +642,18 @@ class LuaTeXChecks(unittest.TestCase):
                 if status:
                     self.assertIn("expected log markers", errors)
 
+    def test_filters_must_change_both_the_box_and_the_paragraph(self):
+        expected = ["kern removed", "forced break", "lines 2"]
+        for markers in (expected, expected[1:], expected[:-1], [*expected[:2], "lines 1"]):
+            with self.subTest(markers=markers):
+                status, errors = self.compare(
+                    case_name="filters", writes=b"AB\n", text=b"AB\f", reference=(INK,), engine=(INK,),
+                    log="\n".join(f"LUA-CHECK[{event}]" for event in markers).encode(),
+                )
+                self.assertEqual(status, 0 if markers == expected else 1, errors)
+                if status:
+                    self.assertIn("expected log markers", errors)
+
     def test_callbacks_must_run_in_order_and_finish_the_job(self):
         markers = [
             "start 1", "finish 1 true", "stop 1",
