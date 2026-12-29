@@ -357,6 +357,39 @@ python3 scripts/run_browser_suite.py --tier full --case 1412.6980 \
   --output artifacts/wrapper-edits.json
 ```
 
+### Local Chromium recheck on latexd 33ceaf77
+
+The browser-only build of `33ceaf777753e7081b109c59e1081ee62978c836`
+used Rust 1.94.0 and Chromium 145.0.7632.6 at 1440 × 1000. The runner
+was `aa652c0963fe679b50e7aa4638fee4a37646b364`. The aggregator in
+`4d4c8a6` checked three complete shards against the versioned IDs in the
+original 71/100 import report. An independent `--baseline … --failed-only`
+run on the same assets tested all 29 previous failures without edits.
+
+| Check | Previous failures | Full development tier |
+| --- | ---: | ---: |
+| Automatic import and PDF export | 29/29 | 100/100 |
+| Sampled pages displaying content | 87/87 | 300/300 |
+| Page sizes matching the downloaded PDF | 2,026/2,026 | 4,160/4,160 |
+| Uncaught page errors | 0 | 0 |
+| Projects with compiler diagnostics | 29 | 99 |
+| Visible edits | 58/58 | 200/200 |
+| Edit to visible, median | 2,283.1 ms | 1,412.7 ms |
+| Edit to visible, p95 | 21,206.9 ms | 8,805.0 ms |
+
+The two runs agreed on the page counts, PDF lengths, painted samples,
+page size measurements and diagnostic counts for all 29 projects. The
+maximum page size error was 0.000015 pt. The full workload included 198
+word edits and two PDF range edits. These timings reflect concurrent
+shards and other local work. The checks measure viewer consistency.
+Comparison with the original papers and with pdfTeX uses separate tests.
+
+The local WASI digest was
+`9da78f90a9b9d6c63f153290f6ee5499603a76f552b48378e7f93c48f38ee1ec`
+and the viewer digest was
+`b11872255fe4a35d25fccdb2cec9222884544e1a8db354c3d9a2ec018cdd3ff4`.
+The latter includes build-specific assets.
+
 ### Full browser measurements on latexd 848998f8
 
 The [deployed viewer](https://github.com/seo-rii/latexd/commit/848998f83819f58d20a764ff334211cec4214fe2)
