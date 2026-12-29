@@ -593,6 +593,12 @@ plain TeX's `\newcount` and stores a value computed by Lua. The check reads
 file and on the rendered page. Both format checks can run together.
 Neither requires a LuaLaTeX format.
 
+Pass `--ltluatex` with the LaTeX base files installed to build another
+`luatex.ini` format and load `ltluatex.tex` in the restored job. The page
+must contain both the value of an allocated attribute and the result of
+calling a Lua function through a control sequence. This tests the kernel's
+Lua support on plain TeX. It does not build `lualatex.ini`.
+
 ## Renderer benchmark
 
 [`corpus/render-benchmarks-cc0.json`](./corpus/render-benchmarks-cc0.json)

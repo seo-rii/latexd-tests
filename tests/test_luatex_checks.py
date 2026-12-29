@@ -209,6 +209,39 @@ class LuaTeXChecks(unittest.TestCase):
                 if problem == "partial":
                     self.assertIn("! Lua error", stderr.getvalue())
 
+    def test_latex_base_module_uses_installed_format_and_checks_attribute_and_slot(self):
+        argv = ["check", "--ltluatex", "--texrun", sys.executable, "--luatex", sys.executable]
+        for issue in ("", "wrong_type", "missing_slot"):
+            jobs = []
+
+            def call(command, directory, timeout):
+                if command[-1] == "luatex.ini":
+                    (directory / "luatex.fmt").write_bytes(b"fmt")
+                    return 0, 0, b""
+                jobs.append(directory.name)
+                source = (directory / "check.tex").read_text(encoding="utf-8")
+                self.assertIn(r"\input ltluatex.tex", source)
+                self.assertIn(r"\newattribute\myattr", source)
+                self.assertIn('token.set_lua("fromlua"', source)
+                token = b"assign_int" if issue == "wrong_type" else b"assign_attr"
+                (directory / "check.log").write_bytes(b"LUA-CHECK[" + token + b"]\n")
+                line = b"Attribute 42" if issue == "missing_slot" else b"Attribute 42, slot 27"
+                (directory / "result.txt").write_bytes(line + b"\n")
+                (directory / "check.pdf").write_bytes(b"page")
+                return 0, 0, b""
+
+            with (
+                self.subTest(issue=issue),
+                patch.object(sys, "argv", argv),
+                patch.object(checks, "CASES", ()),
+                patch.object(checks, "call", call),
+                patch.object(checks, "pictures", return_value=[INK]),
+                patch.object(checks, "decode", return_value=b"Attribute 42, slot 27\f"),
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(checks.main(), int(bool(issue)))
+                self.assertEqual(jobs, ["reference", "engine"])
+
     def test_deferred_lua_reads_each_shipouts_registers(self):
         expected = b"LUA-CHECK[copy 1 9]\nLUA-CHECK[copy 2 13]\nLUA-CHECK[total 2]\n"
         for log in (expected, expected.replace(b"1 9", b"1 3"), expected.replace(b"2 13", b"2 9"),

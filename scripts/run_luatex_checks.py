@@ -270,6 +270,27 @@ LUATEX_FORMAT = Case(
 )
 
 
+LTLUATEX = Case(
+    "ltluatex",
+    r"""\input ltluatex.tex
+\newattribute\myattr
+\myattr=42
+\directlua{
+  assert(type(luatexbase)=="table")
+  local attr=token.create("myattr")
+  assert(attr.cmdname=="assign_attr")
+  texio.write_nl("LUA-CHECK["..attr.cmdname.."]")
+  lua.get_functions_table()[27]=function(n) tex.sprint(n) end
+  token.set_lua("fromlua",27,"global")
+}
+\immediate\write1{Attribute \the\myattr, slot \fromlua}
+\shipout\hbox{Attribute \the\myattr, slot \fromlua}
+""",
+    ("Attribute 42, slot 27",), ("assign_attr",),
+    format_input="luatex.ini",
+)
+
+
 def run_tex(command: list[str], directory: Path, filename: str, timeout: int) -> None:
     status, _, output = call([*command, filename], directory, timeout)
     transcript = (directory / filename).with_suffix(".log")
@@ -361,6 +382,7 @@ def main() -> int:
     parser.add_argument("--dvi", action="store_true", help="also compare a standard DVI file byte for byte")
     parser.add_argument("--plain", action="store_true", help="also dump and reload installed plain.tex")
     parser.add_argument("--luatex-format", action="store_true", help="also build and restore the installed luatex.ini")
+    parser.add_argument("--ltluatex", action="store_true", help="load the LaTeX base module over luatex.ini")
     parser.add_argument("--modules", action="store_true", help="also load and reuse local Lua modules")
     parser.add_argument("--timeout", type=int, default=30, help="seconds per engine invocation")
     args = parser.parse_args()
@@ -385,6 +407,8 @@ def main() -> int:
         cases = (*cases, MODULES)
     if args.luatex_format:
         cases = (*cases, LUATEX_FORMAT)
+    if args.ltluatex:
+        cases = (*cases, LTLUATEX)
     for case in cases:
         with tempfile.TemporaryDirectory(prefix="luatex-") as tmp:
             results = {}
