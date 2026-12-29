@@ -463,6 +463,39 @@ def lualatex_article(restore: list[str], directory: Path, timeout: int, *, engin
     return check_pdf(directory / "article.pdf", ("Hello, LuaLaTeX! Answer 42. 1",), normalize=article_words)[0]
 
 
+LUALATEX_OPENTYPE = r"""\documentclass{article}
+\begin{document}
+\pagestyle{empty}
+\font\demo="file:lmroman10-regular.otf:mode=node;script=latn;+liga;+kern" at 16pt
+\demo AV office café ffi
+\par
+\font\other="name:LMRoman10-Regular:mode=node;script=latn;+tlig" at 16pt
+\other Test---yes
+\end{document}
+"""
+
+
+def check_opentype_fonts(output: str) -> None:
+    """Both requests must select the exact design, with embedded Unicode data."""
+    rows = [line.split() for line in output.splitlines()[2:] if line.strip()]
+    if not rows:
+        raise RuntimeError("missing OpenType font")
+    for row in rows:
+        if (len(row) != 10 or not re.fullmatch(r"[A-Z]{6}\+LMRoman10-Regular", row[0])
+                or row[1:8] != ["CID", "Type", "0C", "Identity-H", "yes", "yes", "yes"]):
+            raise RuntimeError(f"unexpected OpenType font or embedding: {row}")
+
+
+def lualatex_opentype(restore: list[str], directory: Path, timeout: int, *, engine: bool) -> GrayscaleRaster:
+    (directory / "opentype.tex").write_text(LUALATEX_OPENTYPE, encoding="utf-8")
+    output = run_tex(restore, directory, "opentype.tex", timeout)
+    lualatex_log(directory / "opentype.log", output, engine=engine, expect_pages=True)
+    pdf = directory / "opentype.pdf"
+    page = check_pdf(pdf, ("AV office café ffi Test—yes",), normalize=article_words)[0]
+    check_opentype_fonts(decode(["pdffonts", str(pdf)]).decode())
+    return page
+
+
 def article_words(page: str) -> str:
     # Poppler may separate the superscripts from their bases with spaces.
     words = " ".join(page.split())
@@ -574,6 +607,8 @@ def main() -> int:
     parser.add_argument("--plain", action="store_true", help="also dump and reload installed plain.tex")
     parser.add_argument("--luatex-format", action="store_true", help="also build and restore the installed luatex.ini")
     parser.add_argument("--lualatex-format", action="store_true", help="also build LuaLaTeX and compare two articles")
+    parser.add_argument("--opentype", action="store_true",
+                        help="also compare explicit OpenType requests (implies --lualatex-format)")
     parser.add_argument("--luahbtex", default="luahbtex", help="reference executable for --lualatex-format")
     parser.add_argument("--ltluatex", action="store_true", help="load the LaTeX base module over luatex.ini")
     parser.add_argument("--expl3", action="store_true", help="run an installed expl3 Lua command on plain TeX")
@@ -582,6 +617,8 @@ def main() -> int:
     parser.add_argument("--scanners", action="store_true", help="also scan TeX arguments from a Lua function")
     parser.add_argument("--timeout", type=int, help="seconds per invocation (default 30, 600 for LuaLaTeX)")
     args = parser.parse_args()
+    if args.opentype:
+        args.lualatex_format = True
     reference = shutil.which(args.luatex)
     if not reference or not args.texrun.is_file() or (args.timeout is not None and args.timeout <= 0):
         parser.error("supply an installed luatex, an existing texrun binary and a positive timeout")
@@ -665,17 +702,26 @@ def main() -> int:
             articles = {}
             auxiliary = {}
             twopage = {}
+            opentype = {}
             for side, (init, restore) in builders.items():
                 directory = Path(tmp) / side
                 timeout = args.timeout or 600
                 try:
                     releases[side] = lualatex_format(init, restore, directory, timeout, engine=side == "engine")
                     articles[side] = lualatex_article(restore, directory, timeout, engine=side == "engine")
+                    if args.opentype:
+                        opentype[side] = lualatex_opentype(restore, directory, timeout, engine=side == "engine")
                     auxiliary[side], twopage[side] = lualatex_twopage(
                         restore, directory, timeout, engine=side == "engine",
                     )
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
                     print(f"lualatex-format ({side}): {error}", file=sys.stderr)
+                    failed = True
+            if len(opentype) == 2:
+                if same_picture(opentype["reference"], opentype["engine"]):
+                    print("opentype: matched file and name requests, Unicode text, embedded design and page ink")
+                else:
+                    print("opentype: page size or ink differs", file=sys.stderr)
                     failed = True
             if len(twopage) == 2:
                 if releases["reference"] != releases["engine"]:

@@ -342,6 +342,16 @@ class LuaTeXChecks(unittest.TestCase):
                 if issue:
                     self.assertIn("lualatex-format", errors.getvalue())
 
+    def test_opentype_requires_exact_embedded_design_and_unicode(self):
+        heading = "name type encoding emb sub uni object ID\n---\n"
+        row = "ABCDEF+LMRoman10-Regular CID Type 0C Identity-H yes yes yes 3 0\n"
+        checks.check_opentype_fonts(heading + row)
+        for bad in ("", row.replace("10-", "17-"), row.replace("CID Type 0C", "Type 1"),
+                    row.replace("yes yes yes", "no yes yes"), row.replace("yes 3", "no 3"),
+                    row + row.replace("10-", "17-")):
+            with self.subTest(row=bad), self.assertRaises(RuntimeError):
+                checks.check_opentype_fonts(heading + bad)
+
     def test_lualatex_article_checks_the_rendered_page_and_its_footer(self):
         argv = ["check", "--texrun", sys.executable, "--luatex", sys.executable,
                 "--luahbtex", sys.executable, "--lualatex-format"]
