@@ -121,6 +121,22 @@ CASES = (
         ("A B C 123",), ("font 1",),
     ),
     Case(
+        "functions",
+        r"""\directlua name {setup} {
+  lua.get_functions_table()[27]=function(n)
+    texio.write_nl("term","LUA-CHECK[terminal only]")
+    texio.write_nl("log","LUA-CHECK[함수 "..n.."]")
+    tex.print("Counter")
+    tex.sprint(n)
+  end
+}
+\edef\caption{\luafunction27}
+\immediate\write1{\caption}
+\shipout\hbox{\caption}
+""",
+        ("Counter 27",), ("함수 27",),
+    ),
+    Case(
         "callbacks",
         r"""\directlua{
   local n=0
@@ -152,7 +168,7 @@ CASES = (
 def typeset(case: Case, command: list[str], directory: Path, timeout: int) -> list[GrayscaleRaster]:
     directory.mkdir()
     source = PREAMBLE + case.body + "\\immediate\\closeout1\n\\end\n"
-    (directory / "check.tex").write_text(source, encoding="ascii")
+    (directory / "check.tex").write_text(source, encoding="utf-8")
     status, _, output = call([*command, "check.tex"], directory, timeout)
     transcript = directory / "check.log"
     if status is None:

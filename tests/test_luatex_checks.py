@@ -100,3 +100,13 @@ class LuaTeXChecks(unittest.TestCase):
                 status, errors = self.compare(engine=(INK, page))
                 self.assertEqual(status, 1)
                 self.assertIn("page 2", errors)
+
+    def test_function_log_must_preserve_unicode_and_exclude_terminal_only_text(self):
+        expected = "LUA-CHECK[함수 27]\n".encode()
+        for log, status in [(expected, 0), (expected + b"LUA-CHECK[terminal only]", 1),
+                            (b"LUA-CHECK[?? 27]", 1)]:
+            result, error = self.compare(
+                case_name="functions", log=log, writes=b"Counter 27\n",
+                text=b"Counter 27\n\f", reference=(INK,), engine=(INK,),
+            )
+            self.assertEqual(result, status, error)

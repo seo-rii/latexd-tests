@@ -524,7 +524,7 @@ threshold policy, and fixture contribution rules.
 
 ## LuaTeX INITEX checks
 
-Run five small synthetic jobs locally with installed LuaTeX, Computer Modern
+Run six small synthetic jobs locally with installed LuaTeX, Computer Modern
 (`cmr10`), Poppler (`pdfinfo`, `pdftoppm`, `pdftotext`) and Python 3.11+.
 The jobs need no format files, paper sources or downloads. From this checkout
 with a sibling latexd checkout, build the optional native LuaTeX profile and run
@@ -541,7 +541,9 @@ cannot discover the installation, set `TEXMFROOTS` to its TeX tree paths.
 The jobs exercise macro expansion and integer arithmetic, Lua state across
 pages, and local and global count and dimension assignments. A node test
 places glyphs in the current font with explicit kern, glue and penalty nodes.
-A final job checks the order of the page callbacks and the end-of-run callback.
+Another calls a registered Lua function in an expanded definition and verifies
+that terminal-only output stays out of the log while a Korean marker appears
+there intact. The final job checks page and end-of-run callbacks.
 Each run must exit successfully and produce the expected immediate writes,
 Lua log markers, page count and per-page PDF text.
 The check rejects blank pages and compares page size and ink at 50 DPI with
