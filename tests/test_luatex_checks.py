@@ -137,6 +137,8 @@ class LuaTeXChecks(unittest.TestCase):
             path = directory / "plaincheck.fmt"
             if command[-1] == "plaincheck.tex":
                 self.assertIn(r"\input plain", source)
+                self.assertIn('callback.register("pre_dump"', source)
+                self.assertIn("lua.setbytecode(7,f)", source)
                 self.assertIn(r"\dump", source)
                 self.assertIn("-ini" if side == "reference" else "--ini", command)
                 if fmt is not None:
@@ -145,6 +147,8 @@ class LuaTeXChecks(unittest.TestCase):
 
             self.assertEqual(command[-1], "check.tex")
             self.assertNotIn(r"\input plain", source)
+            self.assertIn("assert(lua.getbytecode(7))", source)
+            self.assertIn(r"factor*\the\storednumber", source)
             self.assertNotIn("-ini", command)
             self.assertNotIn("--ini", command)
             if side == "reference":

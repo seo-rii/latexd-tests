@@ -590,8 +590,9 @@ and a shared counter in the rendered text. This runs with shell escape disabled.
 Add `--plain` to run a separate job with the installed `plain.tex`, its fonts
 and hyphenation patterns. Each engine builds its own format and loads it in a
 fresh process. The check verifies that the TeX macro and count register survive
-the round trip, the Lua global is unset, and both engines render the same
-one-page result.
+the round trip and that an ordinary Lua global is unset. A `pre_dump` callback
+installs a function compiled by `load` in slot 7. Both restored jobs must call
+the stored function to compute the number rendered on the page.
 
 Use `--bare` to start texrun with `--lua-bare` on INITEX jobs. The document
 or distribution format must enable its own extended primitives. The switch

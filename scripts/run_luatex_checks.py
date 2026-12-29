@@ -283,7 +283,10 @@ PLAIN = Case(
     "plain",
     r"""\storednumber=\directlua{
   texio.write_nl("LUA-CHECK[global "..tostring(dumpvalue).."]")
-  tex.sprint(tostring(4*\the\storednumber))
+  local f=assert(lua.getbytecode(7))
+  local factor=f()
+  assert(factor==4)
+  tex.sprint(tostring(factor*\the\storednumber))
 }\relax
 \immediate\write1{\storedlabel}
 \shipout\hbox{\storedlabel}
@@ -294,6 +297,12 @@ PLAIN = Case(
 \newcount\storednumber
 \storednumber=\directlua{dumpvalue=9 tex.sprint(tostring(dumpvalue))}\relax
 \def\storedlabel{Restored \the\storednumber}
+\directlua{
+  callback.register("pre_dump",function()
+    local f=assert(load("return 4"))
+    lua.setbytecode(7,f)
+  end)
+}
 \dump
 """),),
 )
