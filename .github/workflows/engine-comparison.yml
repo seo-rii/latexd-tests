@@ -1,0 +1,97 @@
+name: Engine comparison
+
+# Manual, because the TeX installation takes long. See docs/engine-comparison.md.
+on:
+  workflow_dispatch:
+    inputs:
+      latexd_ref:
+        description: latexd branch, tag, or commit to build
+        required: false
+        default: main
+        type: string
+      papers:
+        description: Corpus, or holdout for a release or a milestone
+        required: true
+        default: smoke
+        type: choice
+        options: [smoke, full, holdout]
+      edits:
+        description: Random edits of each paper
+        required: false
+        default: 3
+        type: number
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-comparison
+
+jobs:
+  compare:
+    name: Compare with pdfTeX
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+
+    steps:
+      - name: Check out test suite
+        uses: actions/checkout@v4
+        with:
+          path: suite
+          persist-credentials: false
+
+      - name: Check out latexd
+        uses: actions/checkout@v4
+        with:
+          repository: seo-rii/latexd
+          ref: ${{ inputs.latexd_ref }}
+          path: latexd
+          persist-credentials: false
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: latexd
+
+      - name: Install TeX Live and Poppler
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends poppler-utils \
+            cm-super lmodern tex-gyre texlive-bibtex-extra texlive-fonts-extra \
+            texlive-fonts-recommended texlive-latex-extra texlive-latex-recommended \
+            texlive-pictures texlive-plain-generic texlive-publishers texlive-science
+          test -n "$(kpsewhich pdflatex.ini)"
+
+      # Only counts and times are printed and uploaded. The holdout has totals only.
+      - name: Compare
+        shell: bash
+        env:
+          PAPERS: ${{ inputs.papers }}
+          EDITS: ${{ inputs.edits }}
+        run: |
+          selection=(--tier "$PAPERS")
+          if [ "$PAPERS" = holdout ]; then
+            selection=(--manifest suite/corpus/holdout.json)
+          fi
+          python3 suite/scripts/run_engine_comparison.py --latexd latexd "${selection[@]}" \
+            --edits "$EDITS" --corpus "$RUNNER_TEMP/corpus" \
+            --output "$RUNNER_TEMP/engine-comparison.json" | tee "$RUNNER_TEMP/comparison.log" || status=$?
+          sed -n '/^## /,$p' "$RUNNER_TEMP/comparison.log" >> "$GITHUB_STEP_SUMMARY"
+          exit "${status:-0}"
+
+      - name: Upload counts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-comparison
+          path: ${{ runner.temp }}/engine-comparison.json
+          if-no-files-found: error
+          retention-days: 90

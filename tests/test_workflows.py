@@ -46,6 +46,18 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(workflow.count("actions/upload-artifact"), 1)
         self.assertIn("path: ${{ runner.temp }}/holdout.json\n", workflow)
 
+    def test_engine_comparison_is_manual_and_uploads_counts_only(self) -> None:
+        workflow = self.workflow("engine-comparison.yml")
+
+        triggers = workflow.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertEqual(
+            [line for line in triggers.splitlines() if line[:2] == "  " and line[2] != " "],
+            ["  workflow_dispatch:"],
+        )
+        self.assertIn("selection=(--manifest suite/corpus/holdout.json)", workflow)
+        self.assertEqual(workflow.count("actions/upload-artifact"), 1)
+        self.assertIn("path: ${{ runner.temp }}/engine-comparison.json\n", workflow)
+
 
 if __name__ == "__main__":
     unittest.main()

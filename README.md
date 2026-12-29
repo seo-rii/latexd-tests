@@ -439,6 +439,11 @@ and import the smoke tier. A mismatch means that the last deployment failed or
 is older than main, or that the Rust release has changed since then. In the
 last case a new deployment resolves it.
 
+[`engine-comparison.yml`](./.github/workflows/engine-comparison.yml), also on
+manual request, typesets the papers with latexd's TeX-compatible engine and with
+pdfTeX and compares the results. See
+[`docs/engine-comparison.md`](./docs/engine-comparison.md).
+
 The holdout corpus runs only on manual request through
 [`holdout.yml`](./.github/workflows/holdout.yml) and reports totals without
 paper rows.
