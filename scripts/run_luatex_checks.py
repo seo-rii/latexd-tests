@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare two self-contained INITEX jobs with installed LuaTeX and texrun."""
+"""Compare self-contained INITEX jobs with installed LuaTeX and texrun."""
 from __future__ import annotations
 
 import argparse
@@ -70,6 +70,81 @@ CASES = (
 \shipout\hbox{\kern24pt Total \the\count17}
 """,
         ("Total 11", "Total 34"), ("11", "34"),
+    ),
+    Case(
+        "registers",
+        r"""\count2=4 \dimen3=2pt
+{\directlua{
+  tex.count[2]=tex.count[2]*3
+  tex.dimen[3]=tex.dimen[3]+3*65536
+  texio.write_nl("LUA-CHECK["..tex.count[2]..","..tex.dimen[3].."]")
+}
+\immediate\write1{Local \the\count2, \the\dimen3}
+\shipout\hbox{Local \the\count2, \the\dimen3}}
+{\directlua{
+  tex.setcount("global",2,tex.count[2]+9)
+  tex.setdimen("global",3,tex.dimen[3]*2)
+}}
+\directlua{texio.write_nl("LUA-CHECK["..tex.count[2]..","..tex.dimen[3].."]")}
+\immediate\write1{Global \the\count2, \the\dimen3}
+\shipout\hbox{Global \the\count2, \the\dimen3}
+""",
+        ("Local 12, 5.0pt", "Global 13, 4.0pt"), ("12,327680", "13,262144"),
+    ),
+    Case(
+        "nodes",
+        r"""\setbox0=\hbox{\directlua{
+  local f=font.current()
+  texio.write_nl("LUA-CHECK[font "..f.."]")
+  local function letter(c)
+    local g=node.new("glyph")
+    g.font=f
+    g.char=c
+    node.write(g)
+  end
+  letter(65)
+  local k=node.new("kern")
+  k.kern=8*65536
+  node.write(k)
+  letter(66)
+  local s=node.new("glue")
+  s.width=8*65536
+  node.write(s)
+  letter(67)
+  local p=node.new("penalty")
+  p.penalty=123
+  node.write(p)
+}\global\count17=\lastpenalty}
+\immediate\write1{A B C \the\count17}
+\shipout\hbox{\box0\kern8pt \the\count17}
+""",
+        ("A B C 123",), ("font 1",),
+    ),
+    Case(
+        "callbacks",
+        r"""\directlua{
+  local n=0
+  callback.register("start_page_number",function()
+    n=n+1
+    texio.write_nl("LUA-CHECK[start "..n.."]")
+  end)
+  callback.register("finish_pdfpage",function(ispage)
+    texio.write_nl("LUA-CHECK[finish "..n.." "..tostring(ispage).."]")
+  end)
+  callback.register("stop_page_number",function()
+    texio.write_nl("LUA-CHECK[stop "..n.."]")
+  end)
+  callback.register("stop_run",function()
+    texio.write_nl("LUA-CHECK[done "..n.."]")
+  end)
+}
+\immediate\write1{Page 1}
+\shipout\hbox{Page 1}
+\immediate\write1{Page 2}
+\shipout\hbox{Page 2}
+""",
+        ("Page 1", "Page 2"),
+        ("start 1", "finish 1 true", "stop 1", "start 2", "finish 2 true", "stop 2", "done 2"),
     ),
 )
 

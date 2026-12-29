@@ -20,10 +20,11 @@ SHIFTED = GrayscaleRaster(4, 1, b"\xff\xff\xff\x00")
 
 
 class LuaTeXChecks(unittest.TestCase):
-    def compare(self, *, exit_side="", writes=b"Total 11\nTotal 34\n",
+    def compare(self, *, case_name="state", exit_side="", writes=b"Total 11\nTotal 34\n",
                 log=b"LUA-CHECK[11] [0]\nLUA-CHECK[34]", pdf=b"page",
                 text=b"Total 11\n\fTotal 34\n\f", reference=(INK, INK), engine=(INK, INK)):
         commands = {}
+        case = next(case for case in checks.CASES if case.name == case_name)
 
         def call(command, directory, timeout):
             side = directory.name
@@ -37,7 +38,7 @@ class LuaTeXChecks(unittest.TestCase):
         stderr = io.StringIO()
         with (
             patch.object(sys, "argv", ["check", "--texrun", sys.executable, "--luatex", sys.executable]),
-            patch.object(checks, "CASES", (checks.CASES[1],)),
+            patch.object(checks, "CASES", (case,)),
             patch.object(checks, "call", call),
             patch.object(checks, "pictures", side_effect=[reference, engine]),
             patch.object(checks, "decode", return_value=text),
@@ -50,6 +51,23 @@ class LuaTeXChecks(unittest.TestCase):
 
     def test_two_matching_pages(self):
         self.assertEqual(self.compare(), (0, ""))
+
+    def test_callbacks_must_run_in_order_and_finish_the_job(self):
+        markers = [
+            "start 1", "finish 1 true", "stop 1",
+            "start 2", "finish 2 true", "stop 2", "done 2",
+        ]
+        wrong_mode = markers.copy()
+        wrong_mode[1] = "finish 1 false"
+        for events in (markers, markers[:-1], sorted(markers), markers + ["done 2"], wrong_mode):
+            with self.subTest(events=events):
+                status, errors = self.compare(
+                    case_name="callbacks", writes=b"Page 1\nPage 2\n", text=b"Page 1\fPage 2\f",
+                    log="\n".join(f"LUA-CHECK[{event}]" for event in events).encode(),
+                )
+                self.assertEqual(status, 0 if events == markers else 1)
+                if status:
+                    self.assertIn("expected log markers", errors)
 
     def test_nonzero_status_fails_even_with_outputs(self):
         for side in ("reference", "engine"):

@@ -524,7 +524,7 @@ threshold policy, and fixture contribution rules.
 
 ## LuaTeX INITEX checks
 
-Run two small synthetic jobs locally with installed LuaTeX, Computer Modern
+Run five small synthetic jobs locally with installed LuaTeX, Computer Modern
 (`cmr10`), Poppler (`pdfinfo`, `pdftoppm`, `pdftotext`) and Python 3.11+.
 The jobs need no format files, paper sources or downloads. From this checkout
 with a sibling latexd checkout, build the optional native LuaTeX profile and run
@@ -537,10 +537,13 @@ python3 scripts/run_luatex_checks.py --texrun ../latexd/target/debug/examples/te
 Pass `--luatex /path/to/luatex` to select a reference installation and
 `--timeout 60` to override the 30-second limit per typesetting run. If texrun
 cannot discover the installation, set `TEXMFROOTS` to its TeX tree paths.
-Lua reads the values of a TeX macro and a count register to compute a product
-in the first job. The second job uses a Lua variable across two pages.
-Each run must exit successfully and produce the
-expected immediate writes, Lua log markers, page count and per-page PDF text.
+
+The jobs exercise macro expansion and integer arithmetic, Lua state across
+pages, and local and global count and dimension assignments. A node test
+places glyphs in the current font with explicit kern, glue and penalty nodes.
+A final job checks the order of the page callbacks and the end-of-run callback.
+Each run must exit successfully and produce the expected immediate writes,
+Lua log markers, page count and per-page PDF text.
 The check rejects blank pages and compares page size and ink at 50 DPI with
 the engine suite's one-pixel tolerance. Temporary outputs are discarded.
 These checks cover INITEX primitives only and do not exercise LuaLaTeX formats.
