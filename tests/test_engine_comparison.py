@@ -123,6 +123,28 @@ class PictureTests(unittest.TestCase):
             with self.subTest(program=program), self.assertRaises(subprocess.CalledProcessError):
                 self.decode(2, [1, 2], fail=program)
 
+    def test_only_matching_redundant_path_closes_are_comparable(self):
+        def compare(*diagnostics):
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                errors = iter(diagnostics)
+
+                def run(command, **options):
+                    if command[0] == "pdfinfo":
+                        return subprocess.CompletedProcess(command, 0, b"Pages: 1\n", b"")
+                    Path(f"{command[-1]}-1.pgm").write_bytes(b"P5\n1 1\n255\n\0")
+                    return subprocess.CompletedProcess(command, 0, b"", next(errors))
+
+                with patch.object(subprocess, "run", side_effect=run):
+                    return comparison.compare_pages(root / "a.pdf", root / "b.pdf", root)
+
+        error = b"Syntax Error (1): No current point in closepath\n"
+        result = compare(error, error.replace(b"(1)", b"(42)"))
+        self.assertEqual((result["shared_path_errors"], result["different_pages"]), (1, 0))
+        for other in (b"", error * 2, error + b"Syntax Error: unsupported image"):
+            with self.assertRaises(RuntimeError):
+                compare(error, other)
+
     @unittest.skipUnless(shutil.which("pdftoppm") and shutil.which("pdfinfo"), "requires Poppler")
     def test_clean_pdfs_and_an_unpaired_page(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -185,7 +207,7 @@ class ComparisonTests(unittest.TestCase):
                 "--output", str(root / "result.json"), "--no-fetch", *selection, *extra,
             ]
 
-            def picture(pdf: Path, _directory: Path) -> list[GrayscaleRaster]:
+            def picture(pdf: Path, _directory: Path, _path_errors: list[int]) -> list[GrayscaleRaster]:
                 ink = [255] * 16
                 ink[15 if "shifted" in pdf.read_text() else 0] = 0
                 return [raster([255] * 16), raster(ink)]

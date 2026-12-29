@@ -26,6 +26,11 @@ TeX can still produce a usable PDF after a recoverable error.
   draws it at 50 dpi. The harness requires exactly one readable raster for each
   page from 1 through that count, in numeric order. A failed decoder, diagnostic
   on standard error, timeout or incomplete raster set stops the comparison.
+  One diagnostic is compared explicitly. When an imported drawing closes an
+  already closed path, Poppler reports `No current point in closepath`. Both
+  sides must have the same number of these messages and no other diagnostics.
+  The report counts these occurrences in `shared_path_errors`. All pages still
+  undergo the same pixel comparison.
   A page differs if its size differs or if a dark pixel has no ink within one
   pixel on the other page. An unpaired page on either side also counts as a
   difference. The total uses the larger page count of each pair.

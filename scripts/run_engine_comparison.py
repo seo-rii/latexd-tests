@@ -68,25 +68,34 @@ def transcript(path: Path) -> str:
     return re.sub(r"id=\d+,", "", text)
 
 
-def decode(command: list[str]) -> bytes:
+def decode(command: list[str], path_errors: list[int] | None = None) -> bytes:
     # Poppler can exit successfully after reporting a decoding error and
     # substituting a blank page. Never copy its diagnostics into the report.
     done = subprocess.run(
         command, env={**os.environ, "LC_ALL": "C"}, capture_output=True, timeout=600, check=True,
     )
-    if done.stderr.strip():
-        raise RuntimeError(f"{command[0]} reported a PDF diagnostic")
+    diagnostics = done.stderr.strip().splitlines()
+    if diagnostics:
+        # A shared imported drawing can close a path twice. Poppler ignores the
+        # second close. Compare the number of occurrences, never file offsets
+        # (the PDF objects can be laid out differently).
+        if path_errors is None or not all(
+            re.fullmatch(rb"Syntax Error(?: \([0-9]+\))?: No current point in closepath", line)
+            for line in diagnostics
+        ):
+            raise RuntimeError(f"{command[0]} reported a PDF diagnostic")
+        path_errors.append(len(diagnostics))
     return done.stdout
 
 
-def pictures(pdf: Path, directory: Path) -> list[GrayscaleRaster]:
+def pictures(pdf: Path, directory: Path, path_errors: list[int] | None = None) -> list[GrayscaleRaster]:
     directory.mkdir()
     info = decode(["pdfinfo", str(pdf)])
     counts = re.findall(rb"^Pages:[ \t]*([0-9]+)[ \t\r]*$", info, re.MULTILINE)
     if len(counts) != 1 or int(counts[0]) < 1:
         raise RuntimeError("pdfinfo did not give a positive page count")
     prefix = directory / "page"
-    decode(["pdftoppm", "-r", str(RESOLUTION), "-gray", str(pdf), str(prefix)])
+    decode(["pdftoppm", "-r", str(RESOLUTION), "-gray", str(pdf), str(prefix)], path_errors)
     return [read_pgm(path) for path in _raster_paths(prefix, int(counts[0]))]
 
 
@@ -110,11 +119,17 @@ def same_picture(one: GrayscaleRaster, two: GrayscaleRaster) -> bool:
 
 
 def compare_pages(engine: Path, reference: Path, directory: Path) -> dict:
-    ours, theirs = pictures(engine, directory / "ours"), pictures(reference, directory / "theirs")
+    left: list[int] = []
+    right: list[int] = []
+    ours = pictures(engine, directory / "ours", left)
+    theirs = pictures(reference, directory / "theirs", right)
+    if left != right:
+        raise RuntimeError("the two documents have different PDF path diagnostics")
     if not ours or not theirs:
         raise RuntimeError("cannot compare empty page sets")
     different = sum(not same_picture(one, two) for one, two in zip(ours, theirs))
     return {
+        **({"shared_path_errors": sum(left)} if left else {}),
         "pages": len(ours), "reference_pages": len(theirs),
         "different_pages": different + abs(len(ours) - len(theirs)),
     }
@@ -217,6 +232,7 @@ def totals(rows: list[dict]) -> dict:
         "results": {name: sum(row["result"] == name for row in rows) for name in RESULTS},
         "pages": sum(max(row["reference_pages"], row["pages"]) for row in ran),
         "different_pages": sum(row["different_pages"] for row in ran),
+        "shared_path_errors": sum(row.get("shared_path_errors", 0) for row in ran),
         "same_transcript": sum(row["same_transcript"] for row in rows),
         "same_files": sum(not row["different_files"] for row in rows),
         "seconds": {
