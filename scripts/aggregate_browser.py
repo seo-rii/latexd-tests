@@ -8,7 +8,7 @@ from pathlib import Path
 
 from fetch_corpus import DEFAULT_MANIFEST
 from manifest import read_manifest, select_cases, select_shard
-from run_browser_suite import failed, select_projects, summarize
+from run_browser_suite import case_metrics, failed, select_projects, summarize
 from run_suite import manifest_digest
 
 
@@ -39,13 +39,20 @@ def merge(manifest: dict, tier: str, shards: list[dict]) -> dict:
         expected = [project["arxiv_id"] for project in select_shard(projects, index, count)]
         if rows[index] is not None:
             raise ValueError(f"duplicate shard {index}")
-        if [row["id"] for row in shard["cases"]] != expected:
+        if (not isinstance(shard.get("cases"), list)
+                or type(shard.get("selected")) is not int or shard["selected"] != len(expected)
+                or [row["id"] for row in shard["cases"]] != expected):
             raise ValueError(f"shard {index} did not finish its projects")
         rows[index::count] = shard["cases"]
     edits, geometry = common.get("visible_edits", 0), common.get("verify_page_geometry", False)
     report = {**common, "selected": len(rows), "cases": rows}
     # The baseline check validates every row, so the result can be a baseline.
     select_projects(manifest, tier, [], report, False, edits)
+    # Older baselines can omit measurements. New shards must carry the
+    # same evidence the live browser worker supplies before a pass.
+    for project, row in zip(projects, rows, strict=True):
+        if case_metrics(project, row, edits)["ok"] != row["ok"]:
+            raise ValueError("browser verdict disagrees with measured result")
     report["summary"] = summarize(rows, {}, edits, geometry)
     return report
 

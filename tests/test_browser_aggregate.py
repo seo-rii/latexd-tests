@@ -64,6 +64,8 @@ class BrowserAggregateTests(unittest.TestCase):
             ([], "no shards"),
             ([*complete[:-1], []], "must be an object"),
             (complete[:-1], "expected 10 shards, got 9"),
+            ([dict(complete[0], selected=9), *complete[1:]], "did not finish"),
+            ([dict(complete[0], selected=True), *complete[1:]], "did not finish"),
             ([*complete[:-1], complete[0]], "duplicate shard 0"),
             ([dict(complete[0], cases=self.rows[:90:10]), *complete[1:]], "did not finish"),
             ([dict(complete[0], cases=self.rows[1::10]), *complete[1:]], "did not finish"),
@@ -86,7 +88,11 @@ class BrowserAggregateTests(unittest.TestCase):
             self.merge()
 
     def test_invalid_rows_cannot_enter_the_report(self):
-        for change in ({"pages": 0}, {"version": "v999"}, {"samples": []}, {"page_geometry": None}):
+        for change in (
+            {"pages": 0}, {"version": "v999"}, {"samples": []}, {"page_geometry": None},
+            {"page_errors": 1}, {"painted_pages": 0}, {"manual": True}, {"pdf_bytes": 0},
+            {"stage": "edit", "category": "not_visible"},
+        ):
             with self.subTest(change=change), patch.dict(self.rows[17], change):
                 with self.assertRaises(ValueError):
                     self.merge()
