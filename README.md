@@ -606,6 +606,12 @@ must contain both the value of an allocated attribute and the result of
 calling a Lua function through a control sequence. This tests the kernel's
 Lua support on plain TeX. It does not build `lualatex.ini`.
 
+Add `--expl3` to load the installed `expl3.lua` over the same plain format.
+The test invokes its `tex_strcmp:D` command from an expanded definition
+and checks the three comparison results in both a file and the PDF. This
+isolates Lua module initialization and argument scanning from the rest of
+the LuaLaTeX format build.
+
 ## Renderer benchmark
 
 [`corpus/render-benchmarks-cc0.json`](./corpus/render-benchmarks-cc0.json)

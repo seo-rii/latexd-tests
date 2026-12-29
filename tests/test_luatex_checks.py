@@ -280,6 +280,39 @@ class LuaTeXChecks(unittest.TestCase):
                 self.assertEqual(checks.main(), int(bool(issue)))
                 self.assertEqual(jobs, ["reference", "engine"])
 
+    def test_expl3_requires_loaded_command_and_three_comparison_results(self):
+        argv = ["check", "--expl3", "--texrun", sys.executable, "--luatex", sys.executable]
+        for issue in ("", "missing_module", "wrong_order"):
+            jobs = []
+
+            def call(command, directory, timeout):
+                if command[-1] == "luatex.ini":
+                    (directory / "luatex.fmt").write_bytes(b"fmt")
+                    return 0, 0, b""
+                jobs.append(directory.name)
+                source = (directory / "check.tex").read_text(encoding="utf-8")
+                self.assertIn('require("expl3")', source)
+                self.assertIn(r"\csname tex_strcmp:D\endcsname", source)
+                self.assertIn(r"\compare{same}{\word}", source)
+                marker = b"" if issue == "missing_module" else b"LUA-CHECK[comparison ready]\n"
+                line = b"Order 0, 0, 0" if issue == "wrong_order" else b"Order -1, 1, 0"
+                (directory / "check.log").write_bytes(marker)
+                (directory / "result.txt").write_bytes(line + b"\n")
+                (directory / "check.pdf").write_bytes(b"page")
+                return 0, 0, b""
+
+            with (
+                self.subTest(issue=issue),
+                patch.object(sys, "argv", argv),
+                patch.object(checks, "CASES", ()),
+                patch.object(checks, "call", call),
+                patch.object(checks, "pictures", return_value=[INK]),
+                patch.object(checks, "decode", return_value=b"Order -1, 1, 0\f"),
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(checks.main(), int(bool(issue)))
+                self.assertEqual(jobs, ["reference", "engine"])
+
     def test_deferred_lua_reads_each_shipouts_registers(self):
         expected = b"LUA-CHECK[copy 1 9]\nLUA-CHECK[copy 2 13]\nLUA-CHECK[total 2]\n"
         for log in (expected, expected.replace(b"1 9", b"1 3"), expected.replace(b"2 13", b"2 9"),

@@ -322,6 +322,25 @@ LTLUATEX = Case(
 )
 
 
+EXPL3 = Case(
+    "expl3",
+    r"""\input ltluatex.tex
+\directlua{
+  require("expl3")
+  assert(token.is_defined("tex_strcmp:D"))
+  texio.write_nl("LUA-CHECK[comparison ready]")
+}
+\expandafter\let\expandafter\compare\csname tex_strcmp:D\endcsname
+\def\word{same}
+\edef\answers{\compare{x}{z}, \compare{ab}{a}, \compare{same}{\word}}
+\immediate\write1{Order \answers}
+\shipout\hbox{Order \answers}
+""",
+    ("Order -1, 1, 0",), ("comparison ready",),
+    format_input="luatex.ini",
+)
+
+
 def run_tex(command: list[str], directory: Path, filename: str, timeout: int) -> None:
     status, _, output = call([*command, filename], directory, timeout)
     transcript = (directory / filename).with_suffix(".log")
@@ -414,6 +433,7 @@ def main() -> int:
     parser.add_argument("--plain", action="store_true", help="also dump and reload installed plain.tex")
     parser.add_argument("--luatex-format", action="store_true", help="also build and restore the installed luatex.ini")
     parser.add_argument("--ltluatex", action="store_true", help="load the LaTeX base module over luatex.ini")
+    parser.add_argument("--expl3", action="store_true", help="run an installed expl3 Lua command on plain TeX")
     parser.add_argument("--modules", action="store_true", help="also load and reuse local Lua modules")
     parser.add_argument("--scanners", action="store_true", help="also scan TeX arguments from a Lua function")
     parser.add_argument("--timeout", type=int, default=30, help="seconds per engine invocation")
@@ -443,6 +463,8 @@ def main() -> int:
         cases = (*cases, LUATEX_FORMAT)
     if args.ltluatex:
         cases = (*cases, LTLUATEX)
+    if args.expl3:
+        cases = (*cases, EXPL3)
     for case in cases:
         with tempfile.TemporaryDirectory(prefix="luatex-") as tmp:
             results = {}
