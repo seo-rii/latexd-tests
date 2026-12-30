@@ -701,6 +701,13 @@ TeX's paragraph primitive before any class is loaded. The test compares
 the line count, height and depth after `pre_linebreak_filter`. It produces
 no pages and requires texrun history zero.
 
+With `--opentype` as well, the probe then calls the installed `define_font`
+on an explicit Latin Modern OpenType file. Both engines must produce the
+expected PostScript name, format, size and 821 character entries. It
+compares glyph numbers and rounded widths, heights and depths for A, V,
+U+00E9 and U+FB03. This inspects the returned font table without installing
+it. The separate article check exercises native PDF rendering.
+
 The extra texrun restore uses `--lua-large-modules`. The regular article
 jobs keep their original settings. Font database creation and automatic
 selection of an OpenType family remain outside this probe. Use

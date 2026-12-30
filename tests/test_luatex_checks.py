@@ -679,6 +679,7 @@ class LuaTeXChecks(unittest.TestCase):
                 self.assertIn(r"\prevgraf", source)
                 self.assertIn(r"\number\ht1", source)
                 self.assertIn(r"\number\dp1", source)
+                self.assertNotIn("face.characters[code]", source)
                 self.assertIn('font.getfont(font.id("metricface"))', source)
                 self.assertIn("lpeg.match(luaotfload.parsers.font_request", source)
                 for name in callbacks:
@@ -730,6 +731,37 @@ class LuaTeXChecks(unittest.TestCase):
                 self.assertEqual("luaotfload: matched restored" in out.getvalue(), not issue)
                 if issue:
                     self.assertIn("luaotfload startup (", err.getvalue())
+
+    def test_installed_font_loader_must_read_real_glyph_metrics_when_opentype_is_selected(self):
+        import tempfile
+
+        events = [
+            "fonts table table table", "pre_linebreak_filter function", "hpack_filter function",
+            "glyph_stream_provider function", "define_font function", "file lmroman10-regular.otf node",
+            "metrics cmr10 786432 589825 537394 786434", "box 3102043", "paragraph 3,1638399,0",
+            "otf LMRoman10-Regular opentype 655360 821", "glyph 65 27 491520 469238 0",
+            "glyph 86 111 491520 447611 14418", "glyph 233 251 290980 457441 7209",
+            "glyph 64259 123 545915 462029 0",
+        ]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(checks, "run_tex", return_value=b"history 0\n"):
+            directory = Path(tmp)
+            for index in [None, -5, -4, -3, -2, -1]:
+                with self.subTest(index=index):
+                    markers = events.copy()
+                    if index is not None:
+                        markers[index] += "0"
+                    log = "".join(f"LUA-CHECK[{line}]\n" for line in markers)
+                    (directory / "fontboot.log").write_text(log + "No pages of output.", encoding="ascii")
+                    args = (["texrun", "--"], directory, 30)
+                    if index is None:
+                        checks.luaotfload_boot(*args, engine=True, opentype=True)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "expected luaotfload startup"):
+                            checks.luaotfload_boot(*args, engine=True, opentype=True)
+            source = (directory / "fontboot.tex").read_text(encoding="ascii")
+            self.assertIn('callback.find("define_font")', source)
+            self.assertIn("face.characters[code]", source)
+            self.assertIn("loader(request,655360,font.max()+1)", source)
 
     def test_deferred_lua_reads_each_shipouts_registers(self):
         expected = b"LUA-CHECK[copy 1 9]\nLUA-CHECK[copy 2 13]\nLUA-CHECK[total 2]\n"

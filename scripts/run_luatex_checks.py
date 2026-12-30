@@ -492,7 +492,24 @@ LUAOTFLOAD_BOOT = r"""\makeatletter
 \hsize=64pt \rightskip=0pt plus 1fil
 \setbox1=\vbox{\noindent AV office AV office AV office\par\global\count10=\prevgraf}
 \directlua{texio.write_nl("LUA-CHECK[paragraph \the\count10,\number\ht1,\number\dp1]")}
-\@@end
+"""
+
+# Ask the installed package to read the face, independently of the
+# engine's native shaper. The font is not installed in TeX by this call.
+LUAOTFLOAD_FACE = r"""\directlua{
+  local request="file:lmroman10-regular.otf:mode=node;script=latn;+liga"
+  local loader=assert(callback.find("define_font"))
+  local face=assert(loader(request,655360,font.max()+1))
+  if type(face)=="number" then face=font.getfont(face) end
+  local count=0
+  for c,g in pairs(face.characters) do count=count+1 end
+  texio.write_nl("LUA-CHECK[otf "..face.psname.." "..face.format.." "..face.size.." "..count.."]")
+  local function sp(n) return math.floor((n or 0)+0.5) end
+  for _,code in ipairs({65,86,233,64259}) do
+    local g=assert(face.characters[code])
+    texio.write_nl("LUA-CHECK[glyph "..code.." "..g.index.." "..sp(g.width).." "..sp(g.height).." "..sp(g.depth).."]")
+  end
+}
 """
 
 
@@ -547,11 +564,14 @@ def luaotfload_requests(init: list[str], directory: Path, timeout: int, *, engin
         raise RuntimeError(f"expected luaotfload requests {expected}, got {markers}")
 
 
-def luaotfload_boot(restore: list[str], directory: Path, timeout: int, *, engine: bool) -> None:
+def luaotfload_boot(
+    restore: list[str], directory: Path, timeout: int, *, engine: bool, opentype: bool = False,
+) -> None:
     command = restore.copy()
     if engine:
         command.insert(command.index("--"), "--lua-large-modules")
-    (directory / "fontboot.tex").write_text(LUAOTFLOAD_BOOT, encoding="ascii")
+    source = LUAOTFLOAD_BOOT + (LUAOTFLOAD_FACE if opentype else "") + "\\@@end\n"
+    (directory / "fontboot.tex").write_text(source, encoding="ascii")
     output = run_tex(command, directory, "fontboot.tex", timeout)
     log = lualatex_log(directory / "fontboot.log", output, engine=engine)
     markers = re.findall(r"^LUA-CHECK\[([^\]\n]*)\]", log, re.MULTILINE)
@@ -561,6 +581,14 @@ def luaotfload_boot(restore: list[str], directory: Path, timeout: int, *, engine
         "metrics cmr10 786432 589825 537394 786434", "box 3102043",
         "paragraph 3,1638399,0",
     ]
+    if opentype:
+        expected.extend([
+            "otf LMRoman10-Regular opentype 655360 821",
+            "glyph 65 27 491520 469238 0",
+            "glyph 86 111 491520 447611 14418",
+            "glyph 233 251 290980 457441 7209",
+            "glyph 64259 123 545915 462029 0",
+        ])
     if markers != expected:
         raise RuntimeError(f"expected luaotfload startup {expected}, got {markers}")
 
@@ -871,7 +899,7 @@ def main() -> int:
                     releases[side] = lualatex_format(init, restore, directory, timeout, engine=side == "engine")
                     if args.luaotfload:
                         try:
-                            luaotfload_boot(restore, directory, timeout, engine=side == "engine")
+                            luaotfload_boot(restore, directory, timeout, engine=side == "engine", opentype=args.opentype)
                             font_boots.add(side)
                         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
                             print(f"luaotfload startup ({side}): {error}", file=sys.stderr)
@@ -887,6 +915,8 @@ def main() -> int:
                     failed = True
             if len(font_boots) == 2:
                 print("luaotfload: matched restored kernel startup, four font callbacks, file request, TFM selection, box width and paragraph dimensions")
+                if args.opentype:
+                    print("luaotfload: matched Latin Modern OpenType face, character count and four glyphs")
             if len(opentype) == 2:
                 if same_picture(opentype["reference"], opentype["engine"]):
                     print("opentype: matched file and name requests, Unicode text, embedded design and page ink")
