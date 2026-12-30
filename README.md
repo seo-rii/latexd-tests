@@ -553,16 +553,18 @@ python3 scripts/run_metafont_checks.py --latexd ../latexd --pkcheck ../latexd/ta
 The harness runs the viewer's TypeScript interpreter before invoking `mf`
 in a new directory for each program and resolution. The TFM files must
 match byte for byte. `pkcheck` compares the decoded PK with the glyphs
-from the reference GF. Ten programs cover fills, erasing, pens, loops,
+from the reference GF. Eleven programs cover fills, erasing, pens, loops,
 macros, dimensions and cubic contours with explicit or automatic control points.
 The macro program uses a single-expression `vardef` for dimensions and
 nested `def` calls with numeric and pair `expr` arguments for filled shapes.
+A second program passes variable names and subscripts as `suffix`, replays
+a contour as `text` and redefines a nested expression macro between glyphs.
 The automatic cases include two arches closed by a straight edge and
 two smooth cycles. A further four glyphs vary tension on open and cyclic
 paths, including different tensions at the two ends of a segment. Directed
 curves specify tangents by name, angle or vector and set the endpoint curl.
-At four resolutions these programs yield 40 fonts and 176 glyphs. `--slopes` adds
-128 small triangles per resolution for a total of 44 fonts and 688 glyphs.
+At four resolutions these programs yield 44 fonts and 184 glyphs. `--slopes` adds
+128 small triangles per resolution for a total of 48 fonts and 696 glyphs.
 Other slopes, curved fills and pen strokes can still produce pixel differences
 from METAFONT.
 

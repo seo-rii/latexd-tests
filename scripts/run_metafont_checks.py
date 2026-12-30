@@ -151,6 +151,27 @@ beginchar("D",8pt#,7pt#,2pt#);
 endchar;
 end
 """),
+    "parameters": (2, """mode_setup;
+font_size 10pt#;
+def locate(suffix $)(expr coordinate) = z$=coordinate enddef;
+def corners(suffix a,b)(expr delta) = b:=a+delta enddef;
+def polygondemo(text edge) = fill edge--cycle enddef;
+def install(expr amount) =
+  vardef offsetpoint(expr v) = v+amount enddef;
+enddef;
+install(2);
+beginchar("A",8pt#,7pt#,2pt#);
+  locate(1)(origin); locate([1+1])((offsetpoint(4),0));
+  locate(tip)((6,4));
+  x4:=0; corners(x4,y4)(4);
+  polygondemo(z1--z2--z.tip--z4);
+endchar;
+install(4);
+beginchar("B",8pt#,7pt#,2pt#);
+  polygondemo(origin--(8,0)--(8,offsetpoint(1))--(0,5));
+endchar;
+end
+"""),
     "directions": (4, """mode_setup;
 font_size 10pt#;
 beginchar("A",8pt#,7pt#,2pt#);
