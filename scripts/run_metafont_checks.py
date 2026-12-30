@@ -64,6 +64,24 @@ for c=68 downto 65:
 endfor
 end
 """),
+    "macros": (2, """mode_setup;
+font_size 10pt#;
+vardef padded(expr a) = a + 1pt# enddef;
+def quadfill(expr a,b,c,e) = fill a--b--c--e--cycle; enddef;
+def frame = quadfill(origin,(w,0),(w,h),(0,h)); enddef;
+def stripe(expr p)(expr breadth) =
+  quadfill(p,p+(breadth,0),p+(breadth,h),p+(0,h))
+enddef;
+beginchar(65,2padded(2pt#),padded(3pt#),0);
+  frame;
+endchar;
+beginchar(66,padded(5pt#),padded(3pt#),0);
+  for i=0 upto 2:
+    stripe((3i,0))(i+1);
+  endfor
+endchar;
+end
+"""),
     "pen": (16, """mode_setup;
 font_size 10pt#;
 for i=1 upto 8:
