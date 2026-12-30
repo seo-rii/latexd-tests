@@ -696,12 +696,14 @@ request in node mode. The probe depends on the kernel to initialize the
 package. With the hooks installed it selects `cmr10` at 12 pt using `\font`
 and checks the loaded size, width and height of A, and quad. It packs
 `AV office` into a horizontal box, exercises the installed `hpack_filter`
-and checks the exact width in scaled points. It produces no pages and
-requires texrun history zero.
+and checks the exact width in scaled points. A separate paragraph uses
+TeX's paragraph primitive before any class is loaded. The test compares
+the line count, height and depth after `pre_linebreak_filter`. It produces
+no pages and requires texrun history zero.
 
 The extra texrun restore uses `--lua-large-modules`. The regular article
-jobs keep their original settings. Font database creation and paragraph
-processing by the installed loader remain outside this probe. Use
+jobs keep their original settings. Font database creation and automatic
+selection of an OpenType family remain outside this probe. Use
 `--opentype` for the native rendering check.
 
 ### OpenType in LuaLaTeX

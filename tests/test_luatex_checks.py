@@ -645,7 +645,8 @@ class LuaTeXChecks(unittest.TestCase):
                 "--lualatex-format", "--luaotfload", "--timeout", "73"]
         callbacks = ("pre_linebreak_filter", "hpack_filter", "glyph_stream_provider", "define_font")
         markers = ["fonts table table table", *(f"{name} function" for name in callbacks),
-                   "file lmroman10-regular.otf node", "metrics cmr10 786432 589825 537394 786434", "box 3102043"]
+                   "file lmroman10-regular.otf node", "metrics cmr10 786432 589825 537394 786434", "box 3102043",
+                   "paragraph 3,1638399,0"]
 
         def boot(init, restore, directory, timeout, *, engine):
             directory.mkdir()
@@ -653,7 +654,7 @@ class LuaTeXChecks(unittest.TestCase):
             return "2023-11-01"
 
         for issue in ("", "reference", "engine", "timeout", "history", "tables", "duplicate",
-                      "wrong", "metrics", "width", "page", "error", *callbacks):
+                      "wrong", "metrics", "width", "paragraph", "page", "error", *callbacks):
             jobs = []
 
             def call(command, directory, timeout):
@@ -675,6 +676,9 @@ class LuaTeXChecks(unittest.TestCase):
                 self.assertIn(r"\font\metricface=cmr10 at 12pt", source)
                 self.assertIn(r"\setbox0=\hbox{AV office}", source)
                 self.assertIn(r"\number\wd0", source)
+                self.assertIn(r"\prevgraf", source)
+                self.assertIn(r"\number\ht1", source)
+                self.assertIn(r"\number\dp1", source)
                 self.assertIn('font.getfont(font.id("metricface"))', source)
                 self.assertIn("lpeg.match(luaotfload.parsers.font_request", source)
                 for name in callbacks:
@@ -688,11 +692,13 @@ class LuaTeXChecks(unittest.TestCase):
                     if issue == "tables":
                         events[0] = "fonts nil table table"
                     if issue == "wrong":
-                        events[-3] = "file lmroman10-regular.otf harf"
+                        events[-4] = "file lmroman10-regular.otf harf"
                     if issue == "metrics":
-                        events[-2] = events[-2].replace("589825", "589824")
+                        events[-3] = events[-3].replace("589825", "589824")
                     if issue == "width":
-                        events[-1] = "box 3102042"
+                        events[-2] = "box 3102042"
+                    if issue == "paragraph":
+                        events[-1] = "paragraph 2,1638399,0"
                     if issue == "duplicate":
                         events.append(events[-1])
                     if issue == "page":

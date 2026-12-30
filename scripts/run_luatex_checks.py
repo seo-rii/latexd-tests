@@ -488,6 +488,10 @@ LUAOTFLOAD_BOOT = r"""\makeatletter
 \metricface
 \setbox0=\hbox{AV office}
 \directlua{texio.write_nl("LUA-CHECK[box \number\wd0]")}
+\everypar{}\let\par\@@par
+\hsize=64pt \rightskip=0pt plus 1fil
+\setbox1=\vbox{\noindent AV office AV office AV office\par\global\count10=\prevgraf}
+\directlua{texio.write_nl("LUA-CHECK[paragraph \the\count10,\number\ht1,\number\dp1]")}
 \@@end
 """
 
@@ -555,6 +559,7 @@ def luaotfload_boot(restore: list[str], directory: Path, timeout: int, *, engine
         "fonts table table table", "pre_linebreak_filter function", "hpack_filter function",
         "glyph_stream_provider function", "define_font function", "file lmroman10-regular.otf node",
         "metrics cmr10 786432 589825 537394 786434", "box 3102043",
+        "paragraph 3,1638399,0",
     ]
     if markers != expected:
         raise RuntimeError(f"expected luaotfload startup {expected}, got {markers}")
@@ -881,7 +886,7 @@ def main() -> int:
                     print(f"lualatex-format ({side}): {error}", file=sys.stderr)
                     failed = True
             if len(font_boots) == 2:
-                print("luaotfload: matched restored kernel startup, four font callbacks, file request, TFM selection and box width")
+                print("luaotfload: matched restored kernel startup, four font callbacks, file request, TFM selection, box width and paragraph dimensions")
             if len(opentype) == 2:
                 if same_picture(opentype["reference"], opentype["engine"]):
                     print("opentype: matched file and name requests, Unicode text, embedded design and page ink")
