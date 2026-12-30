@@ -645,7 +645,7 @@ class LuaTeXChecks(unittest.TestCase):
                 "--lualatex-format", "--luaotfload", "--timeout", "73"]
         callbacks = ("pre_linebreak_filter", "hpack_filter", "glyph_stream_provider", "define_font")
         markers = ["fonts table table table", *(f"{name} function" for name in callbacks),
-                   "file lmroman10-regular.otf node"]
+                   "file lmroman10-regular.otf node", "metrics cmr10 786432 589825 537394 786434"]
 
         def boot(init, restore, directory, timeout, *, engine):
             directory.mkdir()
@@ -653,7 +653,7 @@ class LuaTeXChecks(unittest.TestCase):
             return "2023-11-01"
 
         for issue in ("", "reference", "engine", "timeout", "history", "tables", "duplicate",
-                      "wrong", "page", "error", *callbacks):
+                      "wrong", "metrics", "page", "error", *callbacks):
             jobs = []
 
             def call(command, directory, timeout):
@@ -672,6 +672,8 @@ class LuaTeXChecks(unittest.TestCase):
                 self.assertNotIn("require(", source)
                 self.assertNotIn("documentclass", source)
                 self.assertIn("callback.find(n)", source)
+                self.assertIn(r"\font\metricface=cmr10 at 12pt", source)
+                self.assertIn('font.getfont(font.id("metricface"))', source)
                 self.assertIn("lpeg.match(luaotfload.parsers.font_request", source)
                 for name in callbacks:
                     self.assertIn(f'"{name}"', source)
@@ -684,7 +686,9 @@ class LuaTeXChecks(unittest.TestCase):
                     if issue == "tables":
                         events[0] = "fonts nil table table"
                     if issue == "wrong":
-                        events[-1] = "file lmroman10-regular.otf harf"
+                        events[-2] = "file lmroman10-regular.otf harf"
+                    if issue == "metrics":
+                        events[-1] = events[-1].replace("589825", "589824")
                     if issue == "duplicate":
                         events.append(events[-1])
                     if issue == "page":

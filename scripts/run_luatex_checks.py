@@ -479,6 +479,12 @@ LUAOTFLOAD_BOOT = r"""\makeatletter
   local r=lpeg.match(luaotfload.parsers.font_request,"file:lmroman10-regular.otf:mode=node;script=latn;+liga")
   texio.write_nl("LUA-CHECK["..r.lookup.." "..r.name.." "..r.features.mode.."]")
 }
+\font\metricface=cmr10 at 12pt\relax
+\directlua{
+  local face=font.getfont(font.id("metricface"))
+  local a=face.characters[65]
+  texio.write_nl("LUA-CHECK[metrics "..face.name.." "..face.size.." "..a.width.." "..a.height.." "..face.parameters.quad.."]")
+}
 \@@end
 """
 
@@ -545,6 +551,7 @@ def luaotfload_boot(restore: list[str], directory: Path, timeout: int, *, engine
     expected = [
         "fonts table table table", "pre_linebreak_filter function", "hpack_filter function",
         "glyph_stream_provider function", "define_font function", "file lmroman10-regular.otf node",
+        "metrics cmr10 786432 589825 537394 786434",
     ]
     if markers != expected:
         raise RuntimeError(f"expected luaotfload startup {expected}, got {markers}")
@@ -871,7 +878,7 @@ def main() -> int:
                     print(f"lualatex-format ({side}): {error}", file=sys.stderr)
                     failed = True
             if len(font_boots) == 2:
-                print("luaotfload: matched restored kernel startup, four font callbacks and file request")
+                print("luaotfload: matched restored kernel startup, four font callbacks, file request and TFM selection")
             if len(opentype) == 2:
                 if same_picture(opentype["reference"], opentype["engine"]):
                     print("opentype: matched file and name requests, Unicode text, embedded design and page ink")

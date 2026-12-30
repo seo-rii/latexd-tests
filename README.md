@@ -690,12 +690,14 @@ the installed package's startup during a fresh format restore. Each side
 must expose the font and parser tables, register `pre_linebreak_filter`,
 `hpack_filter`, `glyph_stream_provider` and `define_font`, and parse a file
 request in node mode. The probe depends on the kernel to initialize the
-package. It produces no pages and requires texrun history zero.
+package. With the hooks installed it selects `cmr10` at 12 pt using `\font`
+and checks the loaded size, width and height of A, and quad. It produces
+no pages and requires texrun history zero.
 
 The extra texrun restore uses `--lua-large-modules`. The regular article
-jobs keep their original settings. The startup check covers callback
-registration only. It does not test font database creation or typesetting
-through those callbacks. Use `--opentype` for the native rendering check.
+jobs keep their original settings. Font database creation and paragraph
+processing by the installed loader remain outside this probe. Use
+`--opentype` for the native rendering check.
 
 ### OpenType in LuaLaTeX
 
