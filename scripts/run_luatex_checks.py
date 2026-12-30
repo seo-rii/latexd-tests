@@ -78,6 +78,16 @@ CASES = (
     Case(
         "registers",
         r"""\count2=4 \dimen3=2pt
+{\hsize=12pt \language=3
+\directlua{
+  local last=font.max()
+  local path=assert(kpse.lookup("cmr10",{format="tfm"}))
+  assert(string.sub(path,-9)=="cmr10.tfm")
+  local face=font.read_tfm("cmr10",tex.get("hsize"))
+  local a=face.characters[65]
+  assert(font.max()==last and tex.get("language")==3)
+  texio.write_nl("LUA-CHECK[metrics "..face.size.." "..a.width.." "..a.height.." "..face.parameters.quad.."]")
+}}
 {\directlua{
   tex.count[2]=tex.count[2]*3
   tex.dimen[3]=tex.dimen[3]+3*65536
@@ -93,7 +103,8 @@ CASES = (
 \immediate\write1{Global \the\count2, \the\dimen3}
 \shipout\hbox{Global \the\count2, \the\dimen3}
 """,
-        ("Local 12, 5.0pt", "Global 13, 4.0pt"), ("12,327680", "13,262144"),
+        ("Local 12, 5.0pt", "Global 13, 4.0pt"),
+        ("metrics 786432 589825 537394 786434", "12,327680", "13,262144"),
     ),
     Case(
         "nodes",

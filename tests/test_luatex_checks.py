@@ -52,6 +52,15 @@ class LuaTeXChecks(unittest.TestCase):
     def test_two_matching_pages(self):
         self.assertEqual(self.compare(), (0, ""))
 
+    def test_registers_verify_scaled_metrics_before_local_and_global_values(self):
+        writes = b"Local 12, 5.0pt\nGlobal 13, 4.0pt\n"
+        text = writes.replace(b"\n", b"\n\f")
+        metrics = b"LUA-CHECK[metrics 786432 589825 537394 786434]\n"
+        registers = b"LUA-CHECK[12,327680]\nLUA-CHECK[13,262144]\n"
+        for marker, expected in ((metrics, 0), (b"", 1), (metrics.replace(b"589825", b"589824"), 1)):
+            status, error = self.compare(case_name="registers", writes=writes, text=text, log=marker + registers)
+            self.assertEqual(status, expected, error)
+
     def test_scanners_check_argument_order_and_named_register_scope(self):
         argv = ["check", "--scanners", "--texrun", sys.executable, "--luatex", sys.executable]
         expected = b"LUA-CHECK[pushed 37X]\nLUA-CHECK[false,true,Score,7]\nLUA-CHECK[35,196608]\nLUA-CHECK[35,131072]\n"

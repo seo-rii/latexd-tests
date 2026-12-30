@@ -582,7 +582,10 @@ Pass `--luatex /path/to/luatex` to select a reference installation and
 cannot discover the installation, set `TEXMFROOTS` to its TeX tree paths.
 
 The jobs exercise macro expansion and integer arithmetic, Lua state across
-pages, and local and global count and dimension assignments. A node test
+pages, and local and global count and dimension assignments. The register
+job uses `kpse.lookup` to find the TFM, reads a local `\hsize` via `tex.get`,
+then checks `font.read_tfm` metrics at 12 pt and the unchanged font count.
+A node test
 places glyphs in the current font with explicit kern, glue and penalty nodes.
 Another calls a registered Lua function in an expanded definition and verifies
 that terminal-only output stays out of the log while a Korean marker appears
