@@ -116,6 +116,23 @@ beginchar("D",8pt#,7pt#,2pt#);
 endchar;
 end
 """),
+    "tension": (4, """mode_setup;
+font_size 10pt#;
+beginchar("A",8pt#,7pt#,2pt#);
+  fill origin..tension 1.5..(4,4)..tension 1.5..(8,0)--cycle;
+endchar;
+beginchar("B",8pt#,7pt#,2pt#);
+  fill origin..tension 2..(4,4)..tension 2..(8,0)--cycle;
+endchar;
+beginchar("C",8pt#,7pt#,2pt#);
+  fill origin..tension 1.5..(4,4)..tension 1.5..(8,0)
+    ..tension 1.5..(4,-4)..tension 1.5..cycle;
+endchar;
+beginchar("D",8pt#,7pt#,2pt#);
+  fill origin..tension 1 and 2..(4,6)..tension 2 and 1..(8,0)--cycle;
+endchar;
+end
+"""),
     "slopes": (128, """mode_setup;
 font_size 10pt#;
 for a=1 upto 8:
