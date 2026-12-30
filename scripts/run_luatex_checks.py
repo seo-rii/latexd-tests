@@ -656,6 +656,69 @@ def check_opentype_fonts(output: str) -> None:
             raise RuntimeError(f"unexpected OpenType font or embedding: {row}")
 
 
+# Make the first request in a fresh job. Loading a TFM or calling the
+# callback first can hide problems with the first definition.
+LUAOTFLOAD_NATIVE = r"""\makeatletter
+\font\otface="file:lmroman10-regular.otf:mode=node;script=latn;+liga" at 10pt\relax
+\otface
+\directlua{
+  assert(type(callback.find("define_font"))=="function")
+  local id=font.current()
+  local face=assert(font.getfont(id))
+  assert(id==font.id("otface"))
+  local function sp(n) return math.floor((n or 0)+0.5) end
+  local count=0
+  for code,g in pairs(face.characters) do
+    count=count+1
+    texio.write_nl("LUA-METRIC["..code.." "..g.index.." "..sp(g.width).." "..sp(g.height).." "..sp(g.depth).."]")
+  end
+  texio.write_nl("LUA-CHECK[face "..face.size.." "..sp(face.parameters.quad).." "..count.."]")
+}
+\setbox0=\hbox{AV ffi Café}
+\typeout{LUA-CHECK[box \number\wd0,\number\ht0,\number\dp0]}
+\shipout\box0
+\@@end
+"""
+
+
+def luaotfload_native(
+    restore: list[str], directory: Path, timeout: int, *, engine: bool,
+) -> tuple[dict[int, tuple[int, ...]], GrayscaleRaster]:
+    command = restore.copy()
+    if engine:
+        command.insert(command.index("--"), "--lua-large-modules")
+    (directory / "native.tex").write_text(LUAOTFLOAD_NATIVE, encoding="utf-8")
+    output = run_tex(command, directory, "native.tex", timeout)
+    log = lualatex_log(directory / "native.log", output, engine=engine, expect_pages=True)
+    events = re.findall(r"^LUA-CHECK\[([^\]\n]*)\]", log, re.MULTILINE)
+    if events != ["face 655360 655360 821", "box 3185050,469238,14418"]:
+        raise RuntimeError(f"unexpected loaded face or box dimensions {events}")
+    glyphs = {}
+    for row in re.findall(r"^LUA-METRIC\[([^\]\n]*)\]", log, re.MULTILINE):
+        code, index, width, height, depth = map(int, row.split())
+        if code in glyphs:
+            raise RuntimeError(f"duplicate character U+{code:04X}")
+        glyphs[code] = index, width, height, depth
+    if len(glyphs) != 821:
+        raise RuntimeError(f"expected 821 characters, got {len(glyphs)}")
+    pdf = directory / "native.pdf"
+    page = check_pdf(pdf, ("AV ffi Café",), normalize=article_words)[0]
+    check_opentype_fonts(decode(["pdffonts", str(pdf)]).decode())
+    return glyphs, page
+
+
+def compare_native(
+    reference: tuple[dict[int, tuple[int, ...]], GrayscaleRaster],
+    engine: tuple[dict[int, tuple[int, ...]], GrayscaleRaster],
+) -> None:
+    for code in sorted(reference[0].keys() | engine[0].keys()):
+        a, b = reference[0].get(code), engine[0].get(code)
+        if a != b:
+            raise RuntimeError(f"glyph or dimensions at U+{code:04X} differ: {a} vs {b}")
+    if not same_picture(reference[1], engine[1]):
+        raise RuntimeError("page size or ink differs")
+
+
 def lualatex_opentype(restore: list[str], directory: Path, timeout: int, *, engine: bool) -> GrayscaleRaster:
     (directory / "opentype.tex").write_text(LUALATEX_OPENTYPE, encoding="utf-8")
     output = run_tex(restore, directory, "opentype.tex", timeout)
@@ -888,6 +951,7 @@ def main() -> int:
         with tempfile.TemporaryDirectory(prefix="lualatex-") as tmp:
             releases = {}
             font_boots = set()
+            native_fonts = {}
             articles = {}
             auxiliary = {}
             twopage = {}
@@ -904,6 +968,14 @@ def main() -> int:
                         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
                             print(f"luaotfload startup ({side}): {error}", file=sys.stderr)
                             failed = True
+                        if args.opentype:
+                            try:
+                                native_fonts[side] = luaotfload_native(
+                                    restore, directory, timeout, engine=side == "engine",
+                                )
+                            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                                print(f"luaotfload native ({side}): {error}", file=sys.stderr)
+                                failed = True
                     articles[side] = lualatex_article(restore, directory, timeout, engine=side == "engine")
                     if args.opentype:
                         opentype[side] = lualatex_opentype(restore, directory, timeout, engine=side == "engine")
@@ -917,6 +989,13 @@ def main() -> int:
                 print("luaotfload: matched restored kernel startup, four font callbacks, file request, TFM selection, box width and paragraph dimensions")
                 if args.opentype:
                     print("luaotfload: matched Latin Modern OpenType face, character count and four glyphs")
+            if len(native_fonts) == 2:
+                try:
+                    compare_native(native_fonts["reference"], native_fonts["engine"])
+                    print("luaotfload: matched first font request, 821 glyphs, box dimensions, text and page ink")
+                except RuntimeError as error:
+                    print(f"luaotfload native: {error}", file=sys.stderr)
+                    failed = True
             if len(opentype) == 2:
                 if same_picture(opentype["reference"], opentype["engine"]):
                     print("opentype: matched file and name requests, Unicode text, embedded design and page ink")

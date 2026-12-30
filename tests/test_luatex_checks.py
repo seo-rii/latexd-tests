@@ -763,6 +763,52 @@ class LuaTeXChecks(unittest.TestCase):
             self.assertIn("face.characters[code]", source)
             self.assertIn("loader(request,655360,font.max()+1)", source)
 
+    def test_first_font_uses_a_fresh_callback_and_all_glyph_metrics(self):
+        import tempfile
+
+        restore = ["texrun", "--fmt", "lualatex.fmt", "--"]
+        events = "LUA-CHECK[face 655360 655360 821]\nLUA-CHECK[box 3185050,469238,14418]\n"
+        rows = [f"LUA-METRIC[{i} {i + 1} 33420 41562 10]\n" for i in range(821)]
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(checks, "run_tex", return_value=b"history 0\n") as run,
+            patch.object(checks, "check_pdf", return_value=[INK]) as pdf,
+            patch.object(checks, "decode", return_value=b"font"),
+            patch.object(checks, "check_opentype_fonts") as fonts,
+        ):
+            directory = Path(tmp)
+            log = directory / "native.log"
+
+            def native():
+                return checks.luaotfload_native(restore, directory, 81, engine=True)
+
+            log.write_text(events + "".join(rows), encoding="ascii")
+            a = native()
+            self.assertEqual(a[0][820], (821, 33420, 41562, 10))
+            self.assertEqual(a[1], INK)
+            self.assertEqual(run.call_args.args[0][-2:], ["--lua-large-modules", "--"])
+            self.assertNotIn("--lua-large-modules", restore)
+            self.assertEqual(run.call_args.args[2:], ("native.tex", 81))
+            pdf.assert_called_once_with(directory / "native.pdf", ("AV ffi Café",), normalize=checks.article_words)
+            fonts.assert_called_once_with("font")
+            source = (directory / "native.tex").read_text(encoding="utf-8")
+            self.assertTrue(source.startswith("\\makeatletter\n\\font\\otface="))
+            self.assertIn("font.getfont(id)", source)
+            self.assertNotIn("cmr10", source)
+            log.write_text(events + "".join(reversed(rows)), encoding="ascii")
+            checks.compare_native(a, native())
+            for bad in (events.replace("3185050", "3185051") + "".join(rows),
+                        events + "".join(rows[1:]), events + "".join(rows) + rows[7]):
+                log.write_text(bad, encoding="ascii")
+                with self.assertRaises(RuntimeError):
+                    native()
+            for bad in ("".join(rows).replace(" 33420", " 33421", 1), "".join(rows).replace("[0 1", "[900 1")):
+                log.write_text(events + bad, encoding="ascii")
+                with self.assertRaisesRegex(RuntimeError, "U\\+0000"):
+                    checks.compare_native(a, native())
+            with self.assertRaisesRegex(RuntimeError, "ink differs"):
+                checks.compare_native(a, (a[0], SHIFTED))
+
     def test_deferred_lua_reads_each_shipouts_registers(self):
         expected = b"LUA-CHECK[copy 1 9]\nLUA-CHECK[copy 2 13]\nLUA-CHECK[total 2]\n"
         for log in (expected, expected.replace(b"1 9", b"1 3"), expected.replace(b"2 13", b"2 9"),

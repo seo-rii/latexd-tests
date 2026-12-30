@@ -709,9 +709,17 @@ on an explicit Latin Modern OpenType file. Both engines must produce the
 expected PostScript name, format, size and 821 character entries. It
 compares glyph numbers and rounded widths, heights and depths for A, V,
 U+00E9 and U+FB03. This inspects the returned font table without installing
-it. The separate article check exercises native PDF rendering.
+it.
 
-The extra texrun restore uses `--lua-large-modules`. The regular article
+A second job with both options selects the same file at 10 pt with
+`\font` as its first font request, before any TFM lookup or direct call to
+the callback. It reads back all 821 character slots from `font.getfont`,
+including private-use slots. It compares glyph indices and widths, heights
+and depths in scaled points by character number. It also checks the box
+dimensions of `AV ffi Café`, PDF text, font embedding and page ink.
+A failed callback or a nonzero texrun history fails the check.
+
+The extra texrun restores use `--lua-large-modules`. The regular article
 jobs keep their original settings. Font database creation and automatic
 selection of an OpenType family remain outside this probe. Use
 `--opentype` for the native rendering check.
