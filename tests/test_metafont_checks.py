@@ -46,13 +46,16 @@ class BrowserMetafontChecks(unittest.TestCase):
     def test_same_source_independent_compilers_and_decoded_pixels(self):
         self.assertEqual(self.compare(), ["node", "mf", "pkcheck"])
         self.assertEqual(checks.RESOLUTIONS, (300, 600, 720, 1200))
-        self.assertEqual(sum(count for count, _ in checks.PROGRAMS.values()), 168)
+        self.assertEqual(sum(count for count, _ in checks.PROGRAMS.values()), 172)
         self.assertEqual(checks.PROGRAMS["macros"][0], 2)
         self.assertIn("vardef padded(expr a)", checks.PROGRAMS["macros"][1])
         self.assertIn("def stripe(expr p)(expr breadth)", checks.PROGRAMS["macros"][1])
         self.assertEqual(checks.PROGRAMS["smooth"][0], 4)
         self.assertEqual(checks.PROGRAMS["tension"][0], 4)
         self.assertIn("tension 1 and 2", checks.PROGRAMS["tension"][1])
+        self.assertEqual(checks.PROGRAMS["directions"][0], 4)
+        for spec in ("{dir 90}", "{curl 0}", "{up}", "{1,0}"):
+            self.assertIn(spec, checks.PROGRAMS["directions"][1])
         self.assertEqual(checks.PROGRAMS["slopes"][0], 128)
 
     def test_tfm_byte_difference_missing_bytes_and_empty_outputs(self):

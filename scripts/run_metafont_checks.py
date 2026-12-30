@@ -151,6 +151,22 @@ beginchar("D",8pt#,7pt#,2pt#);
 endchar;
 end
 """),
+    "directions": (4, """mode_setup;
+font_size 10pt#;
+beginchar("A",8pt#,7pt#,2pt#);
+  fill origin{up}..{right}(4,4)..{down}(8,0)--cycle;
+endchar;
+beginchar("B",8pt#,7pt#,2pt#);
+  fill origin{dir 90}..(4,4){1,0}..(8,0)..(4,-4)..cycle;
+endchar;
+beginchar("C",8pt#,7pt#,2pt#);
+  fill origin{curl 1}..(4,6)..{curl 1}(8,0)--cycle;
+endchar;
+beginchar("D",8pt#,7pt#,2pt#);
+  fill origin..(4,4){curl 0}..(8,0)--cycle;
+endchar;
+end
+"""),
     "slopes": (128, """mode_setup;
 font_size 10pt#;
 for a=1 upto 8:
