@@ -694,8 +694,10 @@ must expose the font and parser tables, register `pre_linebreak_filter`,
 `hpack_filter`, `glyph_stream_provider` and `define_font`, and parse a file
 request in node mode. The probe depends on the kernel to initialize the
 package. With the hooks installed it selects `cmr10` at 12 pt using `\font`
-and checks the loaded size, width and height of A, and quad. It produces
-no pages and requires texrun history zero.
+and checks the loaded size, width and height of A, and quad. It packs
+`AV office` into a horizontal box, exercises the installed `hpack_filter`
+and checks the exact width in scaled points. It produces no pages and
+requires texrun history zero.
 
 The extra texrun restore uses `--lua-large-modules`. The regular article
 jobs keep their original settings. Font database creation and paragraph
